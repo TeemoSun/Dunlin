@@ -75,6 +75,7 @@ Demo 的视觉方向是 **Tideline（潮位站 / 现场记录）**。入口与�
 - [设计系统](./DESIGN.md)
 - [界面 Demo 说明](./design/demo/README.md)
 - [部署指南](./docs/deployment.md)
+- [使用说明与快捷键](./docs/usage.md)
 
 ## 仓库结构
 
