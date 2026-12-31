@@ -23,6 +23,7 @@ Dunlin 是一个面向个人 / 小型自托管场景的 Web 终端。核心理�
 | 后端：认证、SQLite、TOTP、审计、主机 / 凭据 / SSH 连接 | 已完成，见 [`backend/`](./backend/) |
 | 后端：终端会话保活 / WebSocket | 已完成，见 [`backend/API.md`](./backend/API.md) 的 5B 节 |
 | 后端：SFTP、监控采集、Agent API / API Key | 已完成（SFTP、监控采集与保留、API Key 管理与 7 项权限、Agent API 含 SFTP / 监控读取端点） |
+| 后端：测试、E2E 与性能基准 | 已完成：空闲 RSS 约 15–18 MiB（达标），每终端会话约 12 MiB（默认 1000 行回滚），基准与复现命令见 [`backend/README.md`](./backend/README.md) 的“性能与内存” |
 | 前端：Tideline 界面 Demo 与设计系统 | 设计稿已完成，见 [`design/demo/`](./design/demo/) 与 [`DESIGN.md`](./DESIGN.md)；正式前端未开始 |
 | 前端：正式 React 实现 | 待开始（设计系统已就绪） |
 | Docker 镜像、Compose 与 GHCR 工作流 | 已启用：GitHub Actions 在推送到 `main` 时构建并推送 `ghcr.io/teemosun/dunlin`（当前仅 API、尚未内嵌前端） |
