@@ -11,7 +11,7 @@
 
 ---
 
-> **项目状态**：需求规划已完成，已进入实现阶段。后端已完成认证、主机与 SSH 连接层，终端会话与 WebSocket 进行中；前端已有 Tideline 风格的静态 HTML Demo 与设计系统文档 [`DESIGN.md`](./DESIGN.md)，正式 React 前端尚未开始。范围决策见 [`docs/feature-decisions.md`](./docs/feature-decisions.md)。
+> **项目状态**：需求规划已完成，已进入实现阶段。后端已完成认证、主机与 SSH 连接层，终端会话与 WebSocket 进行中；前端已有 Tideline 风格的静态 HTML Demo、设计系统文档 [`DESIGN.md`](./DESIGN.md)，以及正式 React 应用骨架（已嵌入 Go 单二进制，页面逐步实现中）。范围决策见 [`docs/feature-decisions.md`](./docs/feature-decisions.md)。
 
 Dunlin 是一个面向个人 / 小型自托管场景的 Web 终端。核心理念是：**浏览器只是终端窗口，SSH 会话由服务端持有**。刷新页面、切换网络、关闭标签页或短暂断网后，重新打开仍可接回原来的会话与终端画面。
 
@@ -26,7 +26,8 @@ Dunlin 是一个面向个人 / 小型自托管场景的 Web 终端。核心理�
 | 后端：测试、E2E 与性能基准 | 已完成：空闲 RSS 约 15–18 MiB（达标），每终端会话约 12 MiB（默认 1000 行回滚），基准与复现命令见 [`backend/README.md`](./backend/README.md) 的“性能与内存” |
 | 前端：Tideline 界面 Demo 与设计系统 | 设计稿已完成，见 [`design/demo/`](./design/demo/) 与 [`DESIGN.md`](./DESIGN.md)；正式前端未开始 |
 | 前端：正式 React 实现 | 骨架已完成：应用壳、认证流程（登录 / 初始化 / TOTP）、主题与双语、设计系统组件；Servers / API keys / Audit / Settings / 终端 / Files / Monitor 页面待实现 |
-| Docker 镜像、Compose 与 GHCR 工作流 | 已启用：GitHub Actions 在推送到 `main` 时构建并推送 `ghcr.io/teemosun/dunlin`（当前仅 API、尚未内嵌前端） |
+| 前端嵌入与单二进制 | 已完成：`backend/internal/webui` 用 `go:embed` 提供 SPA 与静态资源；`make build` 或 Docker 镜像会自动构建前端并嵌入（干净 checkout 未构建时显示占位页） |
+| Docker 镜像、Compose 与 GHCR 工作流 | 已启用：GitHub Actions 在推送到 `main` 时构建并推送 `ghcr.io/teemosun/dunlin`（镜像内由 Node 阶段构建并内嵌前端） |
 
 ## 界面 Demo
 
@@ -82,7 +83,10 @@ backend/          Go 后端：认证、主机、SSH 连接层、终端会话（�
 design/demo/      Tideline 静态界面 Demo、字体与预览图
 DESIGN.md         设计系统（token、组件、规范）
 docs/             需求、决策、审查、交付分期与部署指南
-Dockerfile        镜像构建；docker/ 为入口与健康检查脚本；docker-compose.yml 为部署示例
+Dockerfile        镜像构建（Node 构建前端 → Go 构建 → 运行阶段）；docker/ 为入口与健康检查脚本；docker-compose.yml 为部署示例
+Makefile          常用构建入口（frontend / build / test / bench / docker）
+scripts/          sync-web.sh：把前端产物同步到 Go 的 go:embed 目录
+frontend/         React 应用（Vite + TypeScript），构建产物经 make 同步后嵌入二进制
 .github/workflows/ Docker 镜像构建与 GHCR 推送
 PRODUCT.md        产品上下文
 AGENTS.md         项目开发约定
@@ -103,7 +107,7 @@ go run ./cmd/dunlin
 
 ## 部署
 
-镜像发布在 `ghcr.io/teemosun/dunlin`（仅 `linux/amd64`），由 GitHub Actions 构建；当前镜像只包含 API 服务，尚未内嵌前端。先按 [部署指南](./docs/deployment.md) 生成并保管 `DUNLIN_ENCRYPTION_KEY`（必填；丢失后已加密的主机凭据与 TOTP secret 无法恢复），然后：
+镜像发布在 `ghcr.io/teemosun/dunlin`（仅 `linux/amd64`），由 GitHub Actions 构建，镜像内已包含由当前前端源码构建的 React UI。本地构建前端并嵌入二进制可用 `make frontend && make build`（或直接 `make build`，缺产物时会先构建前端）。先按 [部署指南](./docs/deployment.md) 生成并保管 `DUNLIN_ENCRYPTION_KEY`（必填；丢失后已加密的主机凭据与 TOTP secret 无法恢复），然后：
 
 ```bash
 export DUNLIN_ENCRYPTION_KEY="$(cat /path/to/dunlin-key)"
