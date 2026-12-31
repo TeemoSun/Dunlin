@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/teemosun/dunlin/backend/internal/audit"
@@ -20,6 +21,8 @@ import (
 	"github.com/teemosun/dunlin/backend/internal/hosts"
 	"github.com/teemosun/dunlin/backend/internal/hoststore"
 	"github.com/teemosun/dunlin/backend/internal/httpapi"
+	"github.com/teemosun/dunlin/backend/internal/metricstore"
+	"github.com/teemosun/dunlin/backend/internal/monitoring"
 	"github.com/teemosun/dunlin/backend/internal/secretbox"
 	"github.com/teemosun/dunlin/backend/internal/sftp"
 	"github.com/teemosun/dunlin/backend/internal/sshconn"
@@ -38,10 +41,11 @@ type Options struct {
 
 // App holds the runtime dependencies of the process.
 type App struct {
-	handler  http.Handler
-	db       *sql.DB
-	log      *slog.Logger
-	terminal *terminal.Manager
+	handler    http.Handler
+	db         *sql.DB
+	log        *slog.Logger
+	terminal   *terminal.Manager
+	monitoring *monitoring.Manager
 }
 
 // New opens the database, applies migrations and builds the HTTP handler.
@@ -213,12 +217,38 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		return nil, fmt.Errorf("app: create sftp service: %w", err)
 	}
 
+	// Monitoring: samples and Top-N snapshots share one retention period and
+	// are pruned automatically. The collector runs through hosts.DialHost, so
+	// it uses the same host-key verification as the terminal (it never trusts
+	// a key on its own); failures back off per host.
+	monStore := metricstore.New(db)
+	monMgr, err := monitoring.New(monitoring.Options{
+		Store:           monStore,
+		Hosts:           hostSvc,
+		Logger:          logger,
+		Now:             clock,
+		Enabled:         cfg.MonitoringEnabled,
+		Interval:        cfg.MonitoringInterval,
+		Retention:       cfg.MonitoringRetention,
+		TopN:            cfg.MonitoringTopN,
+		Concurrency:     cfg.MonitoringConcurrency,
+		Timeout:         cfg.MonitoringTimeout,
+		SampleWindow:    cfg.MonitoringSampleWindow,
+		MaxBackoff:      cfg.MonitoringMaxBackoff,
+		CleanupInterval: cfg.MonitoringCleanupInterval,
+		PruneBatch:      cfg.MonitoringPruneBatch,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: create monitoring manager: %w", err)
+	}
+
 	srv, err := httpapi.New(httpapi.Options{
 		Auth:           authSvc,
 		Audit:          auditSvc,
 		Hosts:          hostSvc,
 		Terminal:       termMgr,
 		SFTP:           sftpSvc,
+		Monitoring:     monMgr,
 		Logger:         logger,
 		PublicURL:      cfg.PublicURL,
 		TrustedProxies: cfg.TrustedProxies,
@@ -229,8 +259,14 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		return nil, err
 	}
 
+	// Start the background collector before serving HTTP. Disabled monitoring
+	// makes Start a no-op; the read API still serves stored history.
+	if err := monMgr.Start(ctx); err != nil {
+		return nil, fmt.Errorf("app: start monitoring: %w", err)
+	}
+
 	ok = true
-	return &App{handler: srv.Handler(), db: db, log: logger, terminal: termMgr}, nil
+	return &App{handler: srv.Handler(), db: db, log: logger, terminal: termMgr, monitoring: monMgr}, nil
 }
 
 // Handler returns the HTTP handler.
@@ -238,21 +274,76 @@ func (a *App) Handler() http.Handler {
 	return a.handler
 }
 
-// Shutdown ends every live terminal session (closing its SSH shell and
-// WebSocket) with reason server_shutdown and waits for their goroutines, or
-// for ctx to expire. Sessions are not restored after a restart.
-func (a *App) Shutdown(ctx context.Context) error {
-	if a == nil || a.terminal == nil {
+// CollectMonitoringNow forces one collection pass over all saved hosts,
+// ignoring backoff, and waits for it. It exists for tests and operational
+// scripts; normal operation is driven by the background loop.
+func (a *App) CollectMonitoringNow(ctx context.Context) error {
+	if a == nil || a.monitoring == nil {
 		return nil
 	}
-	return a.terminal.Shutdown(ctx)
+	return a.monitoring.CollectNow(ctx)
 }
 
-// Close ends any live terminal sessions, then releases the database. It is
-// safe to call more than once.
+// SweepMonitoringNow runs one normal scheduler pass (honouring backoff) and
+// waits for the collections it started. It exists for tests.
+func (a *App) SweepMonitoringNow(ctx context.Context) error {
+	if a == nil || a.monitoring == nil {
+		return nil
+	}
+	return a.monitoring.SweepNow(ctx)
+}
+
+// PruneMonitoringNow runs one retention cleanup pass and waits for it. It
+// exists for tests and operational scripts.
+func (a *App) PruneMonitoringNow(ctx context.Context) error {
+	if a == nil || a.monitoring == nil {
+		return nil
+	}
+	_, err := a.monitoring.PruneNow(ctx)
+	return err
+}
+
+// Shutdown stops the monitoring collector (cancelling in-flight collections
+// and waiting for their writes to finish) and ends every live terminal session
+// (closing its SSH shell and WebSocket) with reason server_shutdown, in
+// parallel, waiting for both or for ctx to expire. Keep the database open
+// until Shutdown returns; Close does that. Sessions are not restored after a
+// restart.
+func (a *App) Shutdown(ctx context.Context) error {
+	if a == nil {
+		return nil
+	}
+	var wg sync.WaitGroup
+	var termErr, monErr error
+	if a.terminal != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			termErr = a.terminal.Shutdown(ctx)
+		}()
+	}
+	if a.monitoring != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			monErr = a.monitoring.Stop(ctx)
+		}()
+	}
+	wg.Wait()
+	return errors.Join(termErr, monErr)
+}
+
+// Close stops the monitoring collector, ends any live terminal sessions, then
+// releases the database. It is safe to call more than once.
 func (a *App) Close() error {
 	if a == nil || a.db == nil {
 		return nil
+	}
+	if a.monitoring != nil {
+		if err := a.monitoring.Close(); err != nil {
+			a.log.Warn("stopping monitoring collector failed", "error", err)
+		}
+		a.monitoring = nil
 	}
 	if a.terminal != nil {
 		if err := a.terminal.Close(); err != nil {

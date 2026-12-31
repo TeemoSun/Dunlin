@@ -336,3 +336,141 @@ func TestParseEncryptionKeyRejectsWrongLength(t *testing.T) {
 		t.Fatal("expected error for a 9-byte key")
 	}
 }
+
+func TestMonitoringDefaults(t *testing.T) {
+	cfg, err := LoadFrom(lookup(requireKeyEnv(nil)))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if !cfg.MonitoringEnabled {
+		t.Error("MonitoringEnabled default = false, want true")
+	}
+	if cfg.MonitoringInterval != 60*time.Second {
+		t.Errorf("MonitoringInterval = %v, want 60s", cfg.MonitoringInterval)
+	}
+	if cfg.MonitoringRetention != 8760*time.Hour {
+		t.Errorf("MonitoringRetention = %v, want 8760h", cfg.MonitoringRetention)
+	}
+	if cfg.MonitoringTopN != 5 || cfg.MonitoringConcurrency != 4 {
+		t.Errorf("MonitoringTopN/Concurrency = %d/%d, want 5/4", cfg.MonitoringTopN, cfg.MonitoringConcurrency)
+	}
+	if cfg.MonitoringTimeout != 20*time.Second || cfg.MonitoringSampleWindow != time.Second {
+		t.Errorf("MonitoringTimeout/SampleWindow = %v/%v, want 20s/1s", cfg.MonitoringTimeout, cfg.MonitoringSampleWindow)
+	}
+	if cfg.MonitoringMaxBackoff != 15*time.Minute || cfg.MonitoringCleanupInterval != 30*time.Minute {
+		t.Errorf("MonitoringMaxBackoff/CleanupInterval = %v/%v, want 15m/30m", cfg.MonitoringMaxBackoff, cfg.MonitoringCleanupInterval)
+	}
+	if cfg.MonitoringPruneBatch != 500 {
+		t.Errorf("MonitoringPruneBatch = %d, want 500", cfg.MonitoringPruneBatch)
+	}
+}
+
+func TestMonitoringOverrides(t *testing.T) {
+	cfg, err := LoadFrom(lookup(requireKeyEnv(map[string]string{
+		"DUNLIN_MONITORING_ENABLED":          "false",
+		"DUNLIN_MONITORING_INTERVAL":         "30s",
+		"DUNLIN_MONITORING_RETENTION":        "720h",
+		"DUNLIN_MONITORING_TOP_N":            "10",
+		"DUNLIN_MONITORING_CONCURRENCY":      "2",
+		"DUNLIN_MONITORING_TIMEOUT":          "45s",
+		"DUNLIN_MONITORING_SAMPLE_WINDOW":    "2s",
+		"DUNLIN_MONITORING_MAX_BACKOFF":      "1h",
+		"DUNLIN_MONITORING_CLEANUP_INTERVAL": "10m",
+		"DUNLIN_MONITORING_PRUNE_BATCH":      "200",
+	})))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.MonitoringEnabled {
+		t.Error("MonitoringEnabled = true, want false")
+	}
+	if cfg.MonitoringInterval != 30*time.Second || cfg.MonitoringRetention != 720*time.Hour {
+		t.Errorf("interval/retention = %v/%v", cfg.MonitoringInterval, cfg.MonitoringRetention)
+	}
+	if cfg.MonitoringTopN != 10 || cfg.MonitoringConcurrency != 2 {
+		t.Errorf("topN/concurrency = %d/%d", cfg.MonitoringTopN, cfg.MonitoringConcurrency)
+	}
+	if cfg.MonitoringPruneBatch != 200 {
+		t.Errorf("MonitoringPruneBatch = %d, want 200", cfg.MonitoringPruneBatch)
+	}
+	if cfg.MonitoringTimeout != 45*time.Second || cfg.MonitoringSampleWindow != 2*time.Second ||
+		cfg.MonitoringMaxBackoff != time.Hour || cfg.MonitoringCleanupInterval != 10*time.Minute {
+		t.Errorf("monitoring durations = %v/%v/%v/%v",
+			cfg.MonitoringTimeout, cfg.MonitoringSampleWindow, cfg.MonitoringMaxBackoff, cfg.MonitoringCleanupInterval)
+	}
+}
+
+func TestMonitoringValidation(t *testing.T) {
+	bad := []struct{ env, val string }{
+		{"DUNLIN_MONITORING_ENABLED", "sometimes"},
+		{"DUNLIN_MONITORING_INTERVAL", "0s"},
+		{"DUNLIN_MONITORING_INTERVAL", "-1m"},
+		{"DUNLIN_MONITORING_INTERVAL", "25h"},
+		{"DUNLIN_MONITORING_INTERVAL", "7d"},
+		{"DUNLIN_MONITORING_RETENTION", "30m"},
+		{"DUNLIN_MONITORING_RETENTION", "not-a-duration"},
+		{"DUNLIN_MONITORING_RETENTION", "100000h"},
+		{"DUNLIN_MONITORING_TOP_N", "-1"},
+		{"DUNLIN_MONITORING_TOP_N", "101"},
+		{"DUNLIN_MONITORING_TOP_N", "five"},
+		{"DUNLIN_MONITORING_CONCURRENCY", "0"},
+		{"DUNLIN_MONITORING_CONCURRENCY", "65"},
+		{"DUNLIN_MONITORING_TIMEOUT", "500ms"},
+		{"DUNLIN_MONITORING_TIMEOUT", "11m"},
+		{"DUNLIN_MONITORING_SAMPLE_WINDOW", "1500ms"},
+		{"DUNLIN_MONITORING_SAMPLE_WINDOW", "2m"},
+		{"DUNLIN_MONITORING_MAX_BACKOFF", "30s"}, // less than the default 60s interval
+		{"DUNLIN_MONITORING_MAX_BACKOFF", "25h"},
+		{"DUNLIN_MONITORING_CLEANUP_INTERVAL", "0s"},
+		{"DUNLIN_MONITORING_CLEANUP_INTERVAL", "30h"},
+		{"DUNLIN_MONITORING_PRUNE_BATCH", "0"},
+		{"DUNLIN_MONITORING_PRUNE_BATCH", "10001"},
+		{"DUNLIN_MONITORING_PRUNE_BATCH", "lots"},
+	}
+	for _, c := range bad {
+		if _, err := LoadFrom(lookup(requireKeyEnv(map[string]string{c.env: c.val}))); err == nil {
+			t.Errorf("%s=%q was accepted, want a validation error", c.env, c.val)
+		} else if !strings.Contains(err.Error(), c.env) {
+			t.Errorf("%s=%q error %q does not name the variable", c.env, c.val, err)
+		}
+	}
+
+	// The sample window may equal but not exceed the interval, and the max
+	// backoff must be at least the interval.
+	if _, err := LoadFrom(lookup(requireKeyEnv(map[string]string{
+		"DUNLIN_MONITORING_INTERVAL":      "30s",
+		"DUNLIN_MONITORING_SAMPLE_WINDOW": "30s",
+		"DUNLIN_MONITORING_MAX_BACKOFF":   "30s",
+	}))); err != nil {
+		t.Errorf("sample window equal to the interval should be accepted: %v", err)
+	}
+	if _, err := LoadFrom(lookup(requireKeyEnv(map[string]string{
+		"DUNLIN_MONITORING_INTERVAL":      "30s",
+		"DUNLIN_MONITORING_SAMPLE_WINDOW": "31s",
+		"DUNLIN_MONITORING_MAX_BACKOFF":   "30s",
+	}))); err == nil {
+		t.Error("sample window greater than the interval was accepted, want an error")
+	}
+	if _, err := LoadFrom(lookup(requireKeyEnv(map[string]string{
+		"DUNLIN_MONITORING_INTERVAL":      "30s",
+		"DUNLIN_MONITORING_SAMPLE_WINDOW": "2s",
+		"DUNLIN_MONITORING_MAX_BACKOFF":   "20s",
+	}))); err == nil {
+		v := "DUNLIN_MONITORING_MAX_BACKOFF"
+		t.Errorf("%s below the interval was accepted, want an error", v)
+	}
+	// Valid edge values.
+	if _, err := LoadFrom(lookup(requireKeyEnv(map[string]string{
+		"DUNLIN_MONITORING_ENABLED":          "true",
+		"DUNLIN_MONITORING_TOP_N":            "0",
+		"DUNLIN_MONITORING_INTERVAL":         "1s",
+		"DUNLIN_MONITORING_SAMPLE_WINDOW":    "1s",
+		"DUNLIN_MONITORING_MAX_BACKOFF":      "1s",
+		"DUNLIN_MONITORING_RETENTION":        "1h",
+		"DUNLIN_MONITORING_TIMEOUT":          "1s",
+		"DUNLIN_MONITORING_CONCURRENCY":      "1",
+		"DUNLIN_MONITORING_CLEANUP_INTERVAL": "1s",
+	}))); err != nil {
+		t.Errorf("valid edge values rejected: %v", err)
+	}
+}

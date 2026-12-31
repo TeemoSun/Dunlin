@@ -71,6 +71,36 @@ type Config struct {
 	// (returned when a server's key has not been trusted yet) stays valid.
 	HostKeyPendingTTL time.Duration
 
+	// Monitoring settings.
+
+	// MonitoringEnabled turns the background SSH collector on or off. The
+	// read API keeps working when collection is disabled.
+	MonitoringEnabled bool
+	// MonitoringInterval is the nominal collection period per host.
+	MonitoringInterval time.Duration
+	// MonitoringRetention is how long base samples and Top-N process
+	// snapshots are kept; both share the same period.
+	MonitoringRetention time.Duration
+	// MonitoringTopN is how many processes are stored per sample (0 stores
+	// none).
+	MonitoringTopN int
+	// MonitoringConcurrency bounds simultaneous collections (and SSH
+	// connections opened by the collector).
+	MonitoringConcurrency int
+	// MonitoringTimeout bounds one whole collection (dial + exec + parse).
+	MonitoringTimeout time.Duration
+	// MonitoringSampleWindow is the in-command sampling window (whole
+	// seconds) for CPU, disk and network deltas.
+	MonitoringSampleWindow time.Duration
+	// MonitoringMaxBackoff caps the per-host exponential retry delay after
+	// failed collections.
+	MonitoringMaxBackoff time.Duration
+	// MonitoringCleanupInterval is how often expired rows are pruned.
+	MonitoringCleanupInterval time.Duration
+	// MonitoringPruneBatch is how many expired samples are deleted per
+	// transaction (and host) during retention cleanup.
+	MonitoringPruneBatch int
+
 	// Terminal session settings.
 
 	// TerminalHeartbeatInterval is how often the WebSocket sends an
@@ -165,6 +195,16 @@ func Default() Config {
 		SFTPMaxConcurrent:            8,
 		SFTPOpTimeout:                30 * time.Second,
 		SFTPTransferTimeout:          30 * time.Minute,
+		MonitoringEnabled:            true,
+		MonitoringInterval:           60 * time.Second,
+		MonitoringRetention:          8760 * time.Hour,
+		MonitoringTopN:               5,
+		MonitoringConcurrency:        4,
+		MonitoringTimeout:            20 * time.Second,
+		MonitoringSampleWindow:       time.Second,
+		MonitoringMaxBackoff:         15 * time.Minute,
+		MonitoringCleanupInterval:    30 * time.Minute,
+		MonitoringPruneBatch:         500,
 		Argon2: Argon2Params{
 			MemoryKiB:   64 * 1024,
 			Iterations:  3,
@@ -277,6 +317,12 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		{"TERMINAL_SSH_KEEPALIVE_TIMEOUT", &cfg.TerminalSSHKeepaliveTimeout},
 		{"SFTP_OP_TIMEOUT", &cfg.SFTPOpTimeout},
 		{"SFTP_TRANSFER_TIMEOUT", &cfg.SFTPTransferTimeout},
+		{"MONITORING_INTERVAL", &cfg.MonitoringInterval},
+		{"MONITORING_RETENTION", &cfg.MonitoringRetention},
+		{"MONITORING_TIMEOUT", &cfg.MonitoringTimeout},
+		{"MONITORING_SAMPLE_WINDOW", &cfg.MonitoringSampleWindow},
+		{"MONITORING_MAX_BACKOFF", &cfg.MonitoringMaxBackoff},
+		{"MONITORING_CLEANUP_INTERVAL", &cfg.MonitoringCleanupInterval},
 	} {
 		if v, ok := get(d.name); ok {
 			parsed, err := time.ParseDuration(strings.TrimSpace(v))
@@ -293,6 +339,34 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		}
 	}
 
+	// Monitoring sanity bounds: the collector sleeps for the sample window in
+	// every remote script, so the window must stay well below the interval,
+	// and the retention period bounds what the database has to hold.
+	if cfg.MonitoringInterval < time.Second || cfg.MonitoringInterval > 24*time.Hour {
+		return cfg, errors.New("DUNLIN_MONITORING_INTERVAL must be a Go duration between 1s and 24h")
+	}
+	if cfg.MonitoringRetention < time.Hour || cfg.MonitoringRetention > 10*365*24*time.Hour {
+		return cfg, errors.New("DUNLIN_MONITORING_RETENTION must be a Go duration between 1h and 87600h (10 years)")
+	}
+	if cfg.MonitoringTimeout < time.Second || cfg.MonitoringTimeout > 10*time.Minute {
+		return cfg, errors.New("DUNLIN_MONITORING_TIMEOUT must be a Go duration between 1s and 10m")
+	}
+	if cfg.MonitoringSampleWindow < time.Second || cfg.MonitoringSampleWindow > time.Minute {
+		return cfg, errors.New("DUNLIN_MONITORING_SAMPLE_WINDOW must be a whole-second Go duration between 1s and 1m")
+	}
+	if cfg.MonitoringSampleWindow > cfg.MonitoringInterval {
+		return cfg, errors.New("DUNLIN_MONITORING_SAMPLE_WINDOW must not be greater than DUNLIN_MONITORING_INTERVAL")
+	}
+	if cfg.MonitoringSampleWindow%time.Second != 0 {
+		return cfg, errors.New("DUNLIN_MONITORING_SAMPLE_WINDOW must be a whole number of seconds")
+	}
+	if cfg.MonitoringMaxBackoff < cfg.MonitoringInterval || cfg.MonitoringMaxBackoff > 24*time.Hour {
+		return cfg, errors.New("DUNLIN_MONITORING_MAX_BACKOFF must be a Go duration between DUNLIN_MONITORING_INTERVAL and 24h")
+	}
+	if cfg.MonitoringCleanupInterval < time.Second || cfg.MonitoringCleanupInterval > 24*time.Hour {
+		return cfg, errors.New("DUNLIN_MONITORING_CLEANUP_INTERVAL must be a Go duration between 1s and 24h")
+	}
+
 	if v, ok := get("SETUP_TOKEN"); ok {
 		if len([]rune(v)) < 16 {
 			return cfg, errors.New("DUNLIN_SETUP_TOKEN must be at least 16 characters when set")
@@ -306,6 +380,14 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 			return cfg, fmt.Errorf("DUNLIN_ENCRYPTION_KEY: %w", err)
 		}
 		cfg.EncryptionKey = key
+	}
+
+	if v, ok := get("MONITORING_ENABLED"); ok {
+		parsed, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return cfg, errors.New("DUNLIN_MONITORING_ENABLED must be true or false")
+		}
+		cfg.MonitoringEnabled = parsed
 	}
 
 	if v, ok := get("UNLOCK_ON_START"); ok {
@@ -331,6 +413,9 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		{"SFTP_ZIP_MAX_FILES", &cfg.SFTPZipMaxFiles, 1, 100000},
 		{"SFTP_LIST_MAX_ENTRIES", &cfg.SFTPListMaxEntries, 1, 100000},
 		{"SFTP_MAX_CONCURRENT", &cfg.SFTPMaxConcurrent, 1, 64},
+		{"MONITORING_TOP_N", &cfg.MonitoringTopN, 0, 100},
+		{"MONITORING_CONCURRENCY", &cfg.MonitoringConcurrency, 1, 64},
+		{"MONITORING_PRUNE_BATCH", &cfg.MonitoringPruneBatch, 1, 10000},
 	} {
 		if v, ok := get(n.name); ok {
 			parsed, err := strconv.Atoi(strings.TrimSpace(v))

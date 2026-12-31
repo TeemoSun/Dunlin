@@ -12,6 +12,7 @@ import (
 	"github.com/teemosun/dunlin/backend/internal/auth"
 	"github.com/teemosun/dunlin/backend/internal/hostkey"
 	"github.com/teemosun/dunlin/backend/internal/hosts"
+	"github.com/teemosun/dunlin/backend/internal/monitoring"
 	"github.com/teemosun/dunlin/backend/internal/sftp"
 	"github.com/teemosun/dunlin/backend/internal/terminal"
 )
@@ -184,6 +185,18 @@ func statusForSFTPCode(code string) int {
 	}
 }
 
+// statusForMonitoringCode maps monitoring domain error codes to HTTP statuses.
+func statusForMonitoringCode(code string) int {
+	switch code {
+	case monitoring.CodeValidation:
+		return http.StatusBadRequest
+	case monitoring.CodeNotFound, monitoring.CodeSampleNotFound:
+		return http.StatusNotFound
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
 // sftpHostKeyView is the host-key shape used in SFTP errors (same fields as
 // the host test result's host_key/expected).
 type sftpHostKeyView struct {
@@ -263,6 +276,18 @@ func (s *Server) writeRequestError(w http.ResponseWriter, r *http.Request, err e
 			w.Header().Set("Retry-After", "1")
 		}
 		writeSFTPError(w, status, sftpErr)
+		return
+	}
+	var monErr *monitoring.Error
+	if errors.As(err, &monErr) {
+		status := statusForMonitoringCode(monErr.Code)
+		if status >= http.StatusInternalServerError {
+			s.log.Error("request failed",
+				"request_id", requestIDFrom(r.Context()),
+				"code", monErr.Code,
+			)
+		}
+		writeError(w, status, monErr.Code, monErr.Message)
 		return
 	}
 	var termErr *terminal.Error

@@ -1,8 +1,8 @@
 # Dunlin 后端 API（当前实现）
 
-> 适用范围：BT1「后端基础与认证」+ BT2「主机、凭据与 SSH 连接」+ BT3「终端会话保活与 WebSocket」+ BT4「SFTP 文件管理」。
+> 适用范围：BT1「后端基础与认证」+ BT2「主机、凭据与 SSH 连接」+ BT3「终端会话保活与 WebSocket」+ BT4「SFTP 文件管理」+ BT5「监控采集与保留」。
 > 当前暴露认证、会话、TOTP、审计查询、主机/分组/凭据/known_hosts、SSH 连接测试与快速连接、终端会话 REST 接口与
-> 终端 WebSocket、SFTP 文件浏览/上传/下载/操作/预览接口、健康检查；监控采集、API Key/Agent API 等尚未实现。
+> 终端 WebSocket、SFTP 文件浏览/上传/下载/操作/预览接口、主机监控读取接口（5D）、健康检查；API Key/Agent API 尚未实现。
 > 实现与本文不一致时以实现为准并请提 issue/修正文档。
 >
 > 接口路径全部为 `/api/v1/...`，仅 `/healthz` 例外。基地址即部署访问源（如 `https://dunlin.example.com`）。
@@ -118,6 +118,8 @@
 | 409 | `group_name_taken` | 主机分组名称已被占用 |
 | 409 | `host_in_use` | 主机被其它主机用作跳板机，不能删除 |
 | 409 | `host_key_mismatch` | 该 `host:port` 已固定不同指纹；`trust` 不会覆盖，需先删除固定记录 |
+| 404 | `sample_not_found` | 监控：`GET .../monitoring/processes?at=<时间>` 指定的时间没有对应的采样（5D） |
+| 503 | `monitoring_unavailable` | 监控读取接口不可用（服务未装配监控组件；正常运行时不会出现） |
 | 413 | `request_too_large` | 请求体超过 1 MiB |
 | 415 | `unsupported_media_type` | 请求体接口的 `Content-Type` 不是 `application/json` |
 | 429 | `account_locked` | 账号因连续密码失败被临时锁定（带 `retry_after`/`Retry-After`） |
@@ -1136,6 +1138,276 @@ GET 类错误使用统一 error 格式；请求体规则同第 1 节。
 - 主动内容（HTML/SVG/XML/JS）永不以可执行 MIME 返回；预览内容响应带 `sandbox` CSP 与 `nosniff`；全局安全响应头仍然生效
   （CSP、`Cache-Control: no-store` 等）。预览 JSON 不含原始 HTML 的未转义注入上下文（JSON 编码）。
 - 不提供在线编辑、搜索、收藏/最近路径、服务端互传/分享、FTP/WebDAV/SMB、拖拽到终端、权限分级（F5/F7/F9–F13 明确不做）。
+## 5D. 监控采集与读取 API（BT5）
+
+主机监控由服务端**定时通过 SSH 采集**（不在目标机安装 agent），采集与保留都在后台进行；本节只描述读取接口与数据口径。
+采集连接走统一路径 `hosts.DialHost`（加密凭据、出站代理、跳板机、known_hosts 校验全部沿用）；**后台采集不会触发交互式
+主机密钥确认**——未固定或指纹变化时该次采集记为失败并按退避重试，管理员仍需通过 `POST /hosts/{id}/test` +
+`POST /known-hosts/trust` 手动确认。
+
+> 保留期：基础指标样本与 Top 进程快照**共用同一保留期**（`DUNLIN_MONITORING_RETENTION`，默认 8760h 即 1 年），
+> 超期按批清理；Top 进程在存储中为**每样本一行紧凑 JSON**，读取时展开为进程对象数组（见 5D.6）。
+> 删除主机时其监控数据一并删除（`monitor_*` 表 `ON DELETE CASCADE`）；**不删除 known_hosts**（沿用 5A.5 约定）。
+
+### 5D.1 采集口径
+
+每个采集周期（`DUNLIN_MONITORING_INTERVAL`，默认 60s）对每台已保存主机执行一次只读的 POSIX shell 采集脚本
+（通过 SSH `exec`，脚本经 stdin 传入；只依赖 `/proc`、`/sys` 与 `awk`/`sort`/`df`/`sed`/`grep`/`wc` 等基础工具，
+不依赖 bash、Python 或任何目标机安装物）。脚本内先取一次快照，`sleep` 一个**采样窗口**
+（`DUNLIN_MONITORING_SAMPLE_WINDOW`，默认 1s），再取第二次快照，因此 CPU、磁盘 I/O、网络速率与 Top 进程 CPU
+都是**同一窗口内两次采样的差值**，不是瞬时值或跨采集周期的差值。
+
+| 指标 | JSON 字段（值均可能为 `null`） | 口径 |
+| --- | --- | --- |
+| CPU 使用率 | `cpu_pct` | 窗口内 `/proc/stat` 总 CPU 的 `(总增量 − idle − iowait) / 总增量 × 100`；`cpu_iowait_pct` 为 iowait 占比；`cpu_cores` 为逻辑 CPU 数 |
+| 负载 | `load1` / `load5` / `load15` | 采集时的 `/proc/loadavg` |
+| uptime | `uptime_seconds` | `/proc/uptime` 第一项取整 |
+| 进程数 | `process_count` | 当前存在的 `/proc/[0-9]*` 目录数 |
+| 内存 | `memory_total_bytes` / `memory_used_bytes` / `memory_available_bytes` | `/proc/meminfo`：`MemTotal`、`MemTotal − MemAvailable`（无 `MemAvailable` 时用 `MemFree+Buffers+Cached`）、`MemAvailable` |
+| Swap | `swap_total_bytes` / `swap_used_bytes` | `SwapTotal`、`SwapTotal − SwapFree` |
+| 磁盘容量 | `disk_total_bytes` / `disk_used_bytes` | 对 `df -P -k` 中文件系统名为 `/dev/*`（排除 `/dev/loop*`）的设备按设备去重后**求和**（容量与已用）|
+| 磁盘 I/O | `disk_read_bytes_per_second` / `disk_write_bytes_per_second` / `disk_read_iops` / `disk_write_iops` | 窗口内 `/proc/diskstats` 的物理块设备（排除 `loop`/`ram`/`zram`/`fd`/`sr`/`dm-*` 及其从属分区）读写扇区数与 IO 次数增量 ÷ 窗口秒数，**求和**后换算字节 |
+| 网络 | `net_rx_bytes_per_second` / `net_tx_bytes_per_second` | 窗口内 `/proc/net/dev` 的物理网卡（排除 `lo`、`docker*`、`veth*`、`br-*`、`virbr*`、`tun*`、`tap*`、`wg*`、`tailscale*`、`cni*`、`cali*`、`flannel*`、`kube*`、`dummy*`、`zt*`，以及作为 bond/bridge 从属的接口；仅计有 `device` 或 `bonding`/`bridge` 目录的接口）收发字节增量 ÷ 窗口秒数，**求和** |
+| 温度 | `temp_cpu_celsius` / `temp_disk_celsius` | `/sys/class/hwmon/*`：`coretemp`/`k10temp`/`zenpower`/`cpu_thermal`/`soc_thermal`/`cpu-thermal`/`acpitz` 取最大值作 CPU 温度；`nvme`/`drivetemp` 取最大值作磁盘温度；无传感器则 `null` |
+| Top 进程 | `processes[]`：`pid` / `name` / `cpu_pct` / `memory_pct` / `rss_bytes` | 窗口内 `/proc/[0-9]*/stat` 的 `utime+stime` 增量 ÷ 窗口 ÷ `CLK_TCK` × 100（可超过 100，多线程进程在单核上可 >100）；`memory_pct = RSS / MemTotal × 100`；按 CPU% 降序、内存% 降序取前 N（`DUNLIN_MONITORING_TOP_N`，默认 5；0 表示不采集进程）；同一采集周期取同一窗口的值 |
+
+**缺失与降级**：目标机不是 Linux、缺 `/proc/stat` 时脚本输出 `unsupported` 区块，整次采集记为失败（`unsupported_host`，
+不写入任何伪造样本）；单个指标不可用（缺少 `/proc/loadavg`、无传感器、无物理网卡等）只让**对应列**为 `NULL`，
+其余指标照常入库；读取 API 中这些值为 JSON `null`，绝不伪造 0。系统调用失败、`/proc` 权限不足等按整次采集失败处理。
+
+**失败与退避**：每台主机独立退避，第 n 次连续失败后等待 `min(interval × 2^(n−1), DUNLIN_MONITORING_MAX_BACKOFF)`
+（默认 60s、2m、4m、8m、15m 封顶）再重试；成功后清零。失败分类 `last_error_code` 为稳定字符串：
+`host_key_unverified`、`host_key_mismatch`、`credential_missing`、`credential_unreadable`、`private_key_invalid`、
+`private_key_passphrase_required`、`auth_failed`、`connection_failed`、`timeout`、`exec_failed`、`parse_failed`、
+`unsupported_host`、`canceled`、`internal_error`。**主机配置、凭据或 known_hosts 固定指纹变化时**（含修改主机、
+重写凭据、删除/重新固定主机密钥）该主机的失败计数与退避立即重置并尽快重试。重复的同类失败只在第一次/分类变化时
+写 warn 日志（之后 debug）。退避计时保存在内存中，服务重启后从零开始（持久化的历史状态仍在）。
+
+**并发与超时**：同时进行的采集（也就同时占用 SSH 连接）最多 `DUNLIN_MONITORING_CONCURRENCY`（默认 4）个；
+单次采集（拨号 + exec + 解析）受 `DUNLIN_MONITORING_TIMEOUT`（默认 20s）约束。到点仍未轮到的到期主机留到下一个调度
+周期，不丢。**采集失败不会触发交互式主机密钥确认，也不会自动信任主机密钥。**
+
+### 5D.2 历史查询
+
+#### `GET /api/v1/hosts/{id}/monitoring/history`
+
+需要登录会话 Cookie（GET，不需要 CSRF）。返回适合绘制图表的时间序列（降采样后的桶）。
+
+查询参数（均可省略）：
+
+| 参数 | 说明 |
+| --- | --- |
+| `from` / `to` | RFC 3339 时间（如 `2026-03-01T12:00:00Z`），闭区间。只给 `from` 时 `to` 取当前时间；只给 `to` 时 `from` 取 `to − 24h`；都不给时默认最近 24 小时 |
+| `range` | 相对范围：Go duration（`90m`、`24h`）或 `Nd`/`Nw`（`7d`、`4w`）。**不能与 `from`/`to` 同时使用**。最大 366 天 |
+| `bucket` | `auto`（默认）或桶宽（整数秒，1–31622400）。显式桶宽如果会让该范围产生超过 `max_points` 个桶，返回 `400 validation_error`（不会悄悄改宽） |
+| `max_points` | 返回点数上限，1–1440，默认 1440。只在 `bucket=auto`（或省略）时影响桶宽 |
+
+- `bucket=auto` 时服务端选一个**整秒**桶宽，使闭区间 `[from, to]` 内的桶数不超过 `max_points`。
+- 桶为**按 Unix 纪元对齐的滚动窗口**（`ts / bucket × bucket`）。只返回**有样本**的桶；空桶不补齐、不补 0。
+- 聚合口径：比率/读数类（CPU%、iowait%、负载、磁盘 I/O 速率/IOPS、网络速率、内存已用/可用、Swap 已用、磁盘已用、
+  温度）在桶内取**平均**（`AVG`，忽略 `NULL`）；总量/计数类（`cpu_cores`、`uptime_seconds`、`process_count`、
+  `memory_total_bytes`、`swap_total_bytes`、`disk_total_bytes`）取**最大值**（`MAX`）。整数字段平均值向下取整。
+  某桶内所有样本的某字段均为 `NULL` 时，该字段返回 `null`。
+- 主机不存在 → `404 not_found`；参数非法 → `400 validation_error`；主机存在但无数据 → `200` 且 `points: []`。
+
+响应示例：
+
+```json
+{
+  "host_id": 1,
+  "host_name": "NAS",
+  "from": "2026-03-01T11:00:00Z",
+  "to": "2026-03-01T12:00:00Z",
+  "bucket_seconds": 300,
+  "points": [
+    {
+      "ts": "2026-03-01T11:00:00Z",
+      "sample_count": 5,
+      "cpu_pct": 18.4,
+      "cpu_iowait_pct": 1.2,
+      "cpu_cores": 4,
+      "load1": 0.52,
+      "load5": 0.4,
+      "load15": 0.31,
+      "uptime_seconds": 864321,
+      "process_count": 120,
+      "memory_total_bytes": 8000000000,
+      "memory_used_bytes": 3000000000,
+      "memory_available_bytes": 5000000000,
+      "swap_total_bytes": 1000000000,
+      "swap_used_bytes": 100000000,
+      "disk_total_bytes": 200000000000,
+      "disk_used_bytes": 50000000000,
+      "disk_read_bytes_per_second": 1024.5,
+      "disk_write_bytes_per_second": 2048.25,
+      "disk_read_iops": 10.5,
+      "disk_write_iops": 20.25,
+      "net_rx_bytes_per_second": 4096,
+      "net_tx_bytes_per_second": 8192,
+      "temp_cpu_celsius": null,
+      "temp_disk_celsius": 38.5
+    }
+  ]
+}
+```
+
+- `sample_count` 是该桶内的原始样本数（`1` 表示未降采样）。
+- 字段集合固定，缺失值显式为 `null`；不包含任何凭据或远程命令输出。
+
+### 5D.3 最新快照
+
+#### `GET /api/v1/hosts/{id}/monitoring/latest`
+
+需要登录会话 Cookie。返回主机当前读数、采集状态与最近错误：
+
+```json
+{
+  "host_id": 1,
+  "host_name": "NAS",
+  "enabled": true,
+  "status": "ok",
+  "last_error_code": "",
+  "last_error": "",
+  "last_success_at": "2026-03-01T12:00:00Z",
+  "last_failure_at": null,
+  "consecutive_failures": 0,
+  "backoff": false,
+  "backoff_until": null,
+  "never_sampled": false,
+  "sample": {
+    "ts": "2026-03-01T12:00:00Z",
+    "sample_count": 1,
+    "cpu_pct": 25.0,
+    "cpu_iowait_pct": 2.0,
+    "cpu_cores": 4,
+    "load1": 0.5,
+    "load5": 0.4,
+    "load15": 0.3,
+    "uptime_seconds": 3600,
+    "process_count": 120,
+    "memory_total_bytes": 8000000000,
+    "memory_used_bytes": 3000000000,
+    "memory_available_bytes": 5000000000,
+    "swap_total_bytes": 1000000000,
+    "swap_used_bytes": 100000000,
+    "disk_total_bytes": 200000000000,
+    "disk_used_bytes": 50000000000,
+    "disk_read_bytes_per_second": 1024,
+    "disk_write_bytes_per_second": 2048,
+    "disk_read_iops": 10,
+    "disk_write_iops": 20,
+    "net_rx_bytes_per_second": 4096,
+    "net_tx_bytes_per_second": 8192,
+    "temp_cpu_celsius": null,
+    "temp_disk_celsius": null
+  },
+  "processes": [
+    {"pid": 101, "name": "nginx", "cpu_pct": 35.5, "memory_pct": 12.25, "rss_bytes": 100000000},
+    {"pid": 7, "name": "bash", "cpu_pct": 1.0, "memory_pct": 0.25, "rss_bytes": 4096}
+  ]
+}
+```
+
+- `status`：`ok`（最近一次采集成功）、`failing`（最近一次失败且当前可重试）、`backoff`（失败后处于退避等待）、
+  `pending`（启用但尚未采集过且未失败）、`disabled`（`DUNLIN_MONITORING_ENABLED=false`）。
+- `sample` 为最近一次**成功**样本（未降采样，`sample_count=1`）；从未成功采集过时为 `null`，此时 `processes` 也为 `null`。
+  有样本但 Top N=0（`DUNLIN_MONITORING_TOP_N=0`）时 `processes` 为 `[]`。
+- `last_error_code` 是最近一次失败的分类，成功之后仍保留作为历史；从未失败为空串。`last_error` 为同一值的别名。
+- `backoff` / `backoff_until` 来自内存中的退避状态（重启后清空）。
+- 主机不存在 → `404 not_found`。
+
+### 5D.4 Top 进程
+
+#### `GET /api/v1/hosts/{id}/monitoring/processes`
+
+需要登录会话 Cookie。可选查询参数 `at`：省略或 `latest` 取**最近一次采样**的 Top N 快照；否则为 RFC 3339 时间，
+必须**精确匹配**某次采样的时间戳（样本按秒存储，见 5D.6），没有该采样时返回 `404 sample_not_found`。
+
+```json
+{
+  "at": "2026-03-01T12:00:00Z",
+  "processes": [
+    {"pid": 101, "name": "nginx", "cpu_pct": 35.5, "memory_pct": 12.25, "rss_bytes": 100000000},
+    {"pid": 7, "name": "bash", "cpu_pct": 1.0, "memory_pct": 0.25, "rss_bytes": 4096}
+  ]
+}
+```
+
+- 主机存在但从未采样：`200`，`at: null`，`processes: []`（不是错误）。
+- 主机不存在 → `404 not_found`；`at` 非法 → `400 validation_error`；没有该时间的采样 → `404 sample_not_found`。
+- 进程数量最多为采集时的 Top N（`DUNLIN_MONITORING_TOP_N`，默认 5）；名称最长 128 字节，非 UTF-8 字节丢弃；
+  数值字段在个别进程读取失败时可为 `null`。
+
+### 5D.5 采集状态列表
+
+#### `GET /api/v1/monitoring/status`
+
+需要登录会话 Cookie。返回所有**已保存主机**（顺序同 `GET /hosts`）的采集状态：
+
+```json
+{
+  "enabled": true,
+  "interval_seconds": 60,
+  "retention_seconds": 31536000,
+  "top_n": 5,
+  "hosts": [
+    {
+      "host_id": 1,
+      "host_name": "NAS",
+      "address": "192.168.1.10",
+      "port": 22,
+      "status": "backoff",
+      "enabled": true,
+      "last_success_at": "2026-03-01T11:00:00Z",
+      "last_failure_at": "2026-03-01T11:05:00Z",
+      "last_error_code": "connection_failed",
+      "consecutive_failures": 2,
+      "backoff": true,
+      "backoff_until": "2026-03-01T11:07:00Z",
+      "never_sampled": false
+    }
+  ]
+}
+```
+
+- 已删除的主机不出现在列表中，其监控数据按级联删除一并清除。
+- `never_sampled`：从未成功采集过（`last_success_at` 为空）。
+- 主机存在但尚无任何采集状态记录时，`last_*` 为 `null`、`last_error_code` 为空串、`consecutive_failures=0`。
+
+### 5D.6 存储、保留与限制
+
+- **迁移**：`0004_monitoring.sql` 新增 `monitor_samples`（基础指标，`PRIMARY KEY (host_id, ts) WITHOUT ROWID`）、
+  `monitor_processes`（Top 进程，**每样本一行**，`processes` 为紧凑 JSON 数组，元素是
+  `[pid, name, cpu_pct, memory_pct, rss_bytes]` 五元组，可空成员为 `null`；同样 `(host_id, ts)` 主键）、
+  `monitor_host_state`（每主机最近成功/失败时间、`last_error` 分类、`consecutive_failures`）。
+  除主键外**没有额外二级索引**（时间范围查询与按主机清理都走主键）。时间戳为 **Unix 毫秒** UTC；读取 API 输出 RFC 3339。
+  `monitor_host_state` 的 `last_error` 保存最近一次失败分类（成功不清除），`consecutive_failures` 在成功或配置/凭据/
+  known_hosts 变化时清零。
+- **保留清理**：采样器每 `DUNLIN_MONITORING_CLEANUP_INTERVAL`（默认 30m）以及启动时各清理一次；基础样本与 Top 进程
+  使用**同一个截止时间**（`now − retention`），按主机、按批（`DUNLIN_MONITORING_PRUNE_BATCH=500` 行/事务）删除
+  `ts < cutoff` 的两表行，每批一个短事务，避免长锁。清理不依赖采集成功，重启后继续；删除主机时两表通过外键级联删除。
+- **数据量估算（估算值，随主机数与 `DUNLIN_MONITORING_TOP_N` 线性增长）**：默认 60s 间隔、Top 5、保留 1 年时，
+  每主机每秒 1 条基础样本（每年 525,600 行）和 1 行进程快照（含 5 个进程元组）。本机实测（含 SQLite 4 KiB 页开销、
+  进程元组较长的真实名称）约 **每主机每年 210 MB**（约 400 字节/样本，样本与进程快照各占约一半）；5 台主机约 1 GB/年，
+  10 台约 2.1 GB/年。Top N 增大（如 20）会把进程快照部分放大到约 2–3 倍。首次启动后数据库会随采集线性增长；
+  如需控制体积可调小 `DUNLIN_MONITORING_RETENTION` 或 `DUNLIN_MONITORING_TOP_N`（例如 Top N=0 只保留基础指标，
+  约省 40–50%）。以上为估算，未在多种文件系统上逐一测量。
+- **读写与并发**：SQLite 单连接池；每样本一个事务写两表 + 状态（一次提交），读取为聚合查询；清理按批短事务。
+- **限制**：只面向提供 Linux `/proc` 的目标机；非 Linux 主机记为 `unsupported_host`；
+  容量/网络/磁盘 I/O 为**求和后的单一标量**，不按挂载点/网卡/设备分行；温度只识别常见 hwmon 名称；
+  采集脚本的采样窗口至少 1 秒；监控读取接口只有 Cookie 会话鉴权（Agent API 的 API Key 权限在后续阶段接入）；
+  读取接口不写审计（避免监控页轮询产生噪声）；采集本身也不逐条写审计，仅写服务端日志。
+- **变更与退避重置**：修改主机配置、重写/清除凭据或重新固定/删除 known_hosts 记录都会被视为宿主变化，
+  采集器下一次调度即重置该主机的失败计数与退避并尽快重试。
+
+### 5D.7 安全说明
+
+- 采集只使用 `hosts.DialHost`：凭据解密、代理、跳板机与 known_hosts 校验与终端/SFTP 完全一致；
+  后台采集**永不**调用 `trust`，未知/变化的密钥只产生失败状态，不会自动信任。
+- 日志只包含主机 id/名称、失败分类、耗时等；不记录密码、私钥、口令、代理密码、会话令牌、完整的远程命令输出或
+  `/proc` 内容。失败状态中的 `last_error_code` 为固定分类字符串，不含远程输出或错误文本。
+- 读取接口返回的字段不包含凭据、SSH 地址以外的连接秘密或命令输出。
+- 读取接口沿用现有 Cookie 会话鉴权与同源策略；GET 不需要 CSRF token；所有读取响应带 `Cache-Control: no-store`。
 
 ## 6. 审计动作与字段
 
@@ -1190,6 +1462,9 @@ GET 类错误使用统一 error 格式；请求体规则同第 1 节。
 - SFTP 审计只记录成功的文件写操作（`sftp.mkdir/rename/copy/move/delete/chmod/upload`），`actor` 为当前登录管理员，
   `details` 只含主机 id/名称、路径、模式、大小、布尔标志等，**不含文件内容、文件哈希或凭据**。列表、下载、zip、预览以及
   失败的写操作不写审计（避免噪声；文件读取记录在访问日志的路径与状态中）。
+- 监控：自动采集不逐条写审计（失败/成功只写服务端日志，避免每 60 秒每主机产生噪声）；监控读取接口
+  （5D，`GET /hosts/{id}/monitoring/*`、`GET /monitoring/status`）**不写审计**（监控页会频繁轮询）。
+  本次阶段不新增监控相关 `action`。
 - 终端会话审计的 `actor` 为触发动作的登录管理员（WebSocket 自动挂起/结束使用该连接握手时的管理员；`server_shutdown`/
   `server_restart` 为系统动作，`actor_user_id` 为 `null`、`actor_username` 为空）。审计**不包含**终端输出、回放内容、
   VT 快照、输入字节或任何凭据；`created`/`ended` 失败不写审计。`server_restart` 的清理只改数据库记录，不逐条写审计。
@@ -1296,7 +1571,7 @@ curl -s -b "$JAR" -X POST -H "X-CSRF-Token: $CSRF" "$BASE/api/v1/hosts/$HOST/tes
 
 ## 8. 尚未实现的接口（规划中，勿依赖）
 
-- 主机监控采集与查询（SSH 统一连接层 `hosts.DialHost`/`DialQuick` 已就绪，后续复用）；
+- 监控数据的 API Key（Agent API）访问权限（当前监控读取仅支持登录会话 Cookie）；
 - 终端快速连接（不保存主机的终端会话；A15 的终端形态）：当前创建终端会话只接受已保存主机的 `host_id`；
 - API Key 管理与 Agent API（`Authorization` 头等尚未定义）；
 - 审计导出/保留清理、日志轮转；

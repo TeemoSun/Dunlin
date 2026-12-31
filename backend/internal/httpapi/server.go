@@ -15,6 +15,7 @@ import (
 	"github.com/teemosun/dunlin/backend/internal/audit"
 	"github.com/teemosun/dunlin/backend/internal/auth"
 	"github.com/teemosun/dunlin/backend/internal/hosts"
+	"github.com/teemosun/dunlin/backend/internal/monitoring"
 	"github.com/teemosun/dunlin/backend/internal/sftp"
 	"github.com/teemosun/dunlin/backend/internal/terminal"
 )
@@ -31,8 +32,11 @@ type Options struct {
 	// Terminal manages server-held terminal sessions and their WebSockets.
 	Terminal *terminal.Manager
 	// SFTP implements the SFTP file-management endpoints.
-	SFTP   *sftp.Service
-	Logger *slog.Logger
+	SFTP *sftp.Service
+	// Monitoring serves the stored host metrics and collection status (read
+	// only; the collector itself runs inside the app).
+	Monitoring *monitoring.Manager
+	Logger     *slog.Logger
 
 	// PublicURL is the canonical browser-facing origin (https://host[:port]).
 	// Empty means "derive the expected origin from each request".
@@ -53,6 +57,7 @@ type Server struct {
 	hosts          *hosts.Service
 	terminal       *terminal.Manager
 	sftp           *sftp.Service
+	monitoring     *monitoring.Manager
 	log            *slog.Logger
 	publicURL      string
 	publicScheme   string
@@ -95,6 +100,7 @@ func New(opts Options) (*Server, error) {
 		hosts:          opts.Hosts,
 		terminal:       opts.Terminal,
 		sftp:           opts.SFTP,
+		monitoring:     opts.Monitoring,
 		log:            logger,
 		publicURL:      publicURL,
 		publicScheme:   publicScheme,
@@ -175,6 +181,10 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/sftp/hosts/{host}/preview", s.requireAuth(s.handleSFTPPreview))
 	m.HandleFunc("GET /api/v1/sftp/hosts/{host}/preview/content", s.requireAuth(s.handleSFTPPreviewContent))
 	m.HandleFunc("HEAD /api/v1/sftp/hosts/{host}/preview/content", s.requireAuth(s.handleSFTPPreviewContent))
+	m.HandleFunc("GET /api/v1/monitoring/status", s.requireAuth(s.handleMonitoringStatus))
+	m.HandleFunc("GET /api/v1/hosts/{id}/monitoring/history", s.requireAuth(s.handleMonitoringHistory))
+	m.HandleFunc("GET /api/v1/hosts/{id}/monitoring/latest", s.requireAuth(s.handleMonitoringLatest))
+	m.HandleFunc("GET /api/v1/hosts/{id}/monitoring/processes", s.requireAuth(s.handleMonitoringProcesses))
 
 	// API-only for now: the embedded SPA will replace this fallback in a
 	// later milestone.

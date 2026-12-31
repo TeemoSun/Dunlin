@@ -48,6 +48,12 @@ type ServerOptions struct {
 	// like a real SFTP server, so tests should keep their paths under a
 	// temporary directory.
 	SFTPRoot string
+	// ExecHandler, when set, receives each accepted "exec" request instead of
+	// the default behavior. The handler writes the command's stdout/stderr to
+	// the channel and returns the exit status. Input on the channel (stdin) is
+	// left to the handler to read or drain. When nil, exec requests are
+	// rejected (the behavior used before monitoring tests needed them).
+	ExecHandler func(cmd string, stdin io.Reader) (stdout []byte, exitStatus uint32)
 }
 
 // Shell is a server-side shell handed to ServerOptions.ShellHandler.
@@ -83,6 +89,7 @@ type Server struct {
 	config       *ssh.ServerConfig
 	shellHandler func(*Shell)
 	sftpRoot     string
+	execHandler  func(cmd string, stdin io.Reader) ([]byte, uint32)
 	hostKey      ssh.PublicKey
 	version      []byte
 	mu           sync.Mutex
@@ -149,6 +156,7 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		conns:        make(map[net.Conn]struct{}),
 		shellHandler: opts.ShellHandler,
 		sftpRoot:     opts.SFTPRoot,
+		execHandler:  opts.ExecHandler,
 	}
 	go s.acceptLoop()
 	return s, nil
@@ -344,6 +352,36 @@ func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 				// channel cannot fill up (connection tests).
 				go io.Copy(io.Discard, ch)
 			}
+		case "exec":
+			var payload struct{ Command string }
+			if ssh.Unmarshal(req.Payload, &payload) != nil || s.execHandler == nil {
+				_ = req.Reply(false, nil)
+				continue
+			}
+			_ = req.Reply(true, nil)
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				// Stdin is delivered to the handler through a pipe whose writer
+				// is fed from the SSH channel by a separate goroutine, so a
+				// handler that never reads stdin cannot block the client's
+				// Session.Wait (the client blocks in its stdin copy goroutine
+				// until the channel closes). Closing the read end when the
+				// handler returns unblocks the feeder; closing the channel then
+				// ends the client's copy.
+				pr, pw := io.Pipe()
+				go func() {
+					_, err := io.Copy(pw, ch)
+					_ = pw.CloseWithError(err)
+				}()
+				stdout, status := s.execHandler(payload.Command, pr)
+				_ = pr.Close()
+				if len(stdout) > 0 {
+					_, _ = ch.Write(stdout)
+				}
+				_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
+				_ = ch.Close()
+			}()
 		default:
 			_ = req.Reply(false, nil)
 		}

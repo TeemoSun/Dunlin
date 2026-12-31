@@ -1,17 +1,18 @@
 # Dunlin 后端
 
 Dunlin 的 Go 后端：自托管、单管理员的 Web 终端服务端。本目录当前完成 **BT1（后端基础与认证）**、
-**BT2（主机、凭据与 SSH 连接）**、**BT3（终端会话保活与 WebSocket）** 与 **BT4（SFTP 文件管理）**：SQLite 持久化与迁移、
+**BT2（主机、凭据与 SSH 连接）**、**BT3（终端会话保活与 WebSocket）**、**BT4（SFTP 文件管理）** 与 **BT5（监控采集与保留）**：SQLite 持久化与迁移、
 环境变量配置、HTTP 安全基线、单管理员账号与安全、TOTP + 恢复码、登录限流/临时锁定、活跃会话管理、审计日志；
 主机/分组/排序/颜色/图标/备注、每主机默认终端设置、AES-256-GCM 加密且只写不读回的凭据、known_hosts 首次确认与变更拒绝、
 在线状态/延迟探测；支持密码、私钥（含口令）、跳板机/ProxyJump、SOCKS5/HTTP 出站的统一 SSH 连接服务层；
 服务端持有的 SSH 终端会话（断开自动挂起、重连自动接回、手动挂起/恢复、回放 + VT 快照恢复画面、应用层心跳与 SSH keepalive、
-终端 resize、大输出背压、会话列表/重命名/结束/清理、优雅退出处理）与终端 WebSocket 协议；以及 SFTP 文件管理
+终端 resize、大输出背压、会话列表/重命名/结束/清理、优雅退出处理）与终端 WebSocket 协议；SFTP 文件管理
 （目录浏览、流式上传、单文件 Range 断点续传下载、多选流式 zip、mkdir/rename/copy/move/delete/chmod、文本/图片/PDF 安全预览）
-与文件写操作审计。
+与文件写操作审计；以及通过 SSH 定时采集的主机监控（CPU/内存/Swap/磁盘容量与 I/O/网络/负载/uptime/温度/进程数/Top N 进程，
+SQLite 存储、默认保留 1 年、失败退避、读取 API）。
 
-> 当前阶段尚未包含：前端静态资源嵌入、监控采集、API Key 与 Agent API、Docker/GHCR。
-> 接口与 WebSocket 协议清单见 [API.md](./API.md)（终端协议在 5B 节，SFTP 接口在 5C 节），未实现项见本文末尾。
+> 当前阶段尚未包含：前端静态资源嵌入、API Key 与 Agent API 等（Docker/GHCR 已提供）。
+> 接口与 WebSocket 协议清单见 [API.md](./API.md)（终端协议在 5B 节，SFTP 接口在 5C 节，监控读取在 5D 节），未实现项见本文末尾。
 
 ## 目录结构
 
@@ -29,10 +30,12 @@ backend/
 │   ├── hosts/                  # 主机/分组/凭据/known_hosts 业务服务、校验、测试与审计
 │   ├── hoststore/              # hosts/host_groups/known_hosts 数据访问
 │   ├── httpapi/                # 路由、中间件、handler、JSON 响应
+│   ├── metricstore/            # 监控时序数据访问：样本/进程快照/状态、分桶聚合、按批清理
+│   ├── monitoring/             # 监控：POSIX 采集脚本、解析、后台调度/退避/并发、读取服务
 │   ├── secretbox/              # AES-256-GCM 加密封装（TOTP secret、主机凭据）
 │   ├── sftp/                   # SFTP 文件管理：浏览/上传/下载/zip/操作/预览，大小与并发限制
 │   ├── sshconn/                # 统一 SSH 连接层：代理/跳板机/认证/主机密钥校验
-│   ├── sshtest/                # 仅供测试的进程内 SSH 服务器（含 SFTP 子系统）与 SOCKS5/HTTP 代理
+│   ├── sshtest/                # 仅供测试的进程内 SSH 服务器（shell/exec/SFTP 子系统）与 SOCKS5/HTTP 代理
 │   ├── store/                  # users/sessions/mfa_challenges/recovery_codes 数据访问
 │   ├── terminal/               # 服务端终端会话：SSH shell、VT 模拟器、回放、心跳/keepalive、WebSocket 协议
 │   ├── termstore/              # terminal_sessions 数据访问（只存元数据，不存输出/凭据）
@@ -123,6 +126,16 @@ CGO_ENABLED=0 go build -o ./bin/dunlin ./cmd/dunlin
 | `DUNLIN_SFTP_MAX_CONCURRENT` | `8` | 同时进行的 SFTP 请求（所有操作）上限（1–64）；达到上限立即返回 `429 too_many_sftp_requests` + `Retry-After: 1`，服务端不排队。 |
 | `DUNLIN_SFTP_OP_TIMEOUT` | `30s` | 非传输 SFTP 操作（列表/预览/stat/mkdir/rename/move/chmod）的超时；与 `DUNLIN_SSH_CONNECT_TIMEOUT` 叠加。最大 24h。 |
 | `DUNLIN_SFTP_TRANSFER_TIMEOUT` | `30m` | 一次上传/下载/zip/复制/删除请求的总超时（含连接建立与流式传输）。最大 24h。超时或客户端断开都会关闭 SSH/SFTP 连接并取消请求。 |
+| `DUNLIN_MONITORING_ENABLED` | `true` | 是否启动后台 SSH 监控采集。设为 `false` 时完全不采集（也不写样本），但已存历史仍可通过 5D 的读取接口查询。 |
+| `DUNLIN_MONITORING_INTERVAL` | `60s` | 每台主机的采集周期（1s–24h）。每个周期内的短采样窗口见下。 |
+| `DUNLIN_MONITORING_RETENTION` | `8760h`（1 年） | 基础指标样本与 Top 进程快照的**共同**保留期（1h–87600h）；超期按批删除。调小会按比例降低磁盘占用。 |
+| `DUNLIN_MONITORING_TOP_N` | `5` | 每次采样保存的 Top 进程数（0–100）；`0` 表示不采集进程（省去进程快照表的大部分写入与体积）。 |
+| `DUNLIN_MONITORING_CONCURRENCY` | `4` | 同时进行的采集（以及同时打开的 SSH 连接）上限（1–64）。 |
+| `DUNLIN_MONITORING_TIMEOUT` | `20s` | 单次采集的总超时（拨号 + 远程脚本 + 解析，1s–10m）。 |
+| `DUNLIN_MONITORING_SAMPLE_WINDOW` | `1s` | 远程脚本内用于 CPU/磁盘 I/O/网络速率与进程 CPU 差值的采样窗口，整秒（1s–1m，且不得大于采集周期）。每台主机的每次采集都会在目标机上 `sleep` 该时长。 |
+| `DUNLIN_MONITORING_MAX_BACKOFF` | `15m` | 采集失败后指数退避的封顶值（不得小于采集周期，≤24h）。第 n 次连续失败等待 `min(interval×2^(n−1), 该值)`。 |
+| `DUNLIN_MONITORING_CLEANUP_INTERVAL` | `30m` | 过期样本清理的周期（1s–24h）；启动时也会先清理一次。 |
+| `DUNLIN_MONITORING_PRUNE_BATCH` | `500` | 清理时每个事务（每台主机）删除的过期样本行数上限（1–10000），用于限制 SQLite 写锁时间。 |
 | `DUNLIN_LOGIN_MAX_ATTEMPTS` | `5` | 管理员连续密码失败达到该次数后临时锁定账号（1–1000）。 |
 | `DUNLIN_LOGIN_LOCK_DURATION` | `15m` | 账号锁定时长；同时作为密码失败计数的时间窗口。 |
 | `DUNLIN_LOGIN_IP_MAX_FAILURES` | `20` | 同一客户端 IP 的失败凭证校验次数上限（覆盖密码登录、TOTP/恢复码、当前密码重认证），达到后临时封禁该 IP。 |
@@ -157,14 +170,17 @@ MFA challenge 5 分钟有效、最多 5 次尝试；恢复码 10 个；请求体
   与写事务交错；DML 事务使用 `BEGIN IMMEDIATE`（DSN `_txlock=immediate`）。
 - **PRAGMA**：`journal_mode=WAL`、`foreign_keys=1`、`synchronous=NORMAL`、`busy_timeout=5000`。
 - **时间**：SQLite 里统一存 Unix 秒（INTEGER，UTC）；API 返回 RFC 3339（UTC，秒精度）。
+  例外：监控时序表（`monitor_samples` / `monitor_processes`）存 Unix **毫秒**（读取 API 仍输出 RFC 3339）。
 - **迁移**：`internal/database/migrations/*.sql`，通过 `go:embed` 打包，按文件名数字前缀升序执行；
   已执行版本记录在 `schema_migrations(version, name, applied_at)`。每个迁移与其记录在同一事务中提交，
   失败不会留下半套 schema。**迁移文件只增不改**：已发布的文件不可编辑，只能追加新版本。
 - **迁移内容（0001）**：`users`（单管理员，`id=1` 由 CHECK 约束强制）、`sessions`、
   `mfa_challenges`、`recovery_codes`、`audit_logs`。
 - **迁移内容（0002）**：`host_groups`、`hosts`（配置、凭据密文列、最近探测结果）、`known_hosts`。
+- **迁移内容（0003）**：`terminal_sessions`（终端会话元数据）。
+- **迁移内容（0004）**：`monitor_samples`、`monitor_processes`、`monitor_host_state`（主机监控，见“主机监控采集与保留”节）。
 
-新增迁移示例：新建 `internal/database/migrations/0003_xxx.sql`，重启（或运行测试）即可自动应用。
+新增迁移示例：新建 `internal/database/migrations/0005_xxx.sql`，重启（或运行测试）即可自动应用。
 
 ### 备份 / 恢复
 
@@ -411,6 +427,84 @@ MFA challenge 5 分钟有效、最多 5 次尝试；恢复码 10 个；请求体
   无任务表、无持久化传输状态。并发请求数上限默认 8，因此峰值内存与连接数有界；zip 额外只保留条目元数据（受 `ZIP_MAX_FILES` 限制）。
 - 测试用 SFTP 服务端复用现有 `sshtest` 的 SSH 服务器与认证/主机密钥路径（`ServerOptions.SFTPRoot`），在临时目录上运行，
   不放宽生产代码的 known_hosts 校验。
+## 主机监控采集与保留（BT5）
+
+后台采集器随服务启动（`DUNLIN_MONITORING_ENABLED`，默认启用），对**每台已保存主机**按 `DUNLIN_MONITORING_INTERVAL`
+（默认 60s）定时采集；不在目标机安装 agent，也不用 proxy/ssh 之外的东西。采集、解析、写入、清理都在服务端完成，
+只读接口见 [API.md](./API.md) 5D 节。识别的指标与口径以 5D.1 为准，下面只列架构与运维要点。
+
+### 架构
+
+- **连接路径**：`internal/monitoring` 通过 `hosts.DialHost(id)` 取得 SSH 连接，因此凭据解密、出站代理、跳板机、
+  known_hosts 校验与终端/SFTP **完全相同**；采集**不会**触发交互式主机密钥确认，也不会自动 `trust`：
+  未固定/指纹变化的主机只记录一次失败（`host_key_unverified` / `host_key_mismatch`），由管理员先走
+  `POST /hosts/{id}/test` + `POST /known-hosts/trust`。缺少凭据同样记为失败（`credential_missing`），不崩溃。
+- **采集脚本**：`internal/monitoring/script.go` 内嵌一个只读 POSIX shell 脚本（`sh -s`，脚本经 stdin 传入，
+  不依赖 bash/Python），只读 `/proc`、`/sys`，使用 `awk`/`sort`/`df`/`sed`/`grep`/`wc`/`getconf`。脚本输出
+  `DUNLIN-MON BEGIN <段>` / `END` 分段文本，`internal/monitoring/parse.go` 逐行解析；缺段/坏行→`nil`，不会失败整个样本。
+  目标机没有可读 `/proc/stat` 时输出 `unsupported` 段，记为 `unsupported_host`，不写伪造样本。
+- **采样口径**：每次采集脚本内先取快照、`sleep` 一个采样窗口（默认 1s）、再取快照；CPU%、磁盘 I/O、网络速率、
+  Top 进程 CPU 都是**同一个窗口内两次快照的差值**，负载/内存/容量/温度/uptime/进程数为采集时读数。Top 进程
+  在同一窗口取值并按 CPU% 降序取前 N（默认 5）。所有数值型指标在模型中可空，缺失时一律 `NULL`/JSON `null`，**不伪造 0**。
+- **调度与并发**：一个调度循环每个周期列出主机（每轮自动发现新增/删除的主机），对到期且不在退避的主机启动采集
+  goroutine，全局并发受 `DUNLIN_MONITORING_CONCURRENCY`（默认 4）限制；单次采集（拨号 + exec + 解析）受
+  `DUNLIN_MONITORING_TIMEOUT` 限制。到期但并发已满的主机留到下一个周期，不丢。删除的主机其运行时状态被丢弃。
+- **失败与退避**：每主机独立指数退避（`min(interval×2^(n−1), DUNLIN_MONITORING_MAX_BACKOFF)`，默认 60s→15m 封顶），
+  成功后清零。重复的同类失败只在首次/分类变化时打一条 warn，其余 debug，避免失败主机每 60s 刷日志。
+  最近成功/失败时间、失败分类（`monitor_host_state.last_error`）与连续失败次数持久化，供 5D.3/5D.5 展示。
+- **退避重置**：采集器每轮比较主机的非秘密配置签名（名称/地址/端口/用户名/认证类型、凭据存在性布尔值、跳板机、
+  代理、known_hosts 固定指纹、`updated_at`）。**修改主机配置、重写/清除凭据、重新固定或删除 known_hosts 记录**
+  都会使该主机的失败计数与退避重置，并在下一次调度立即重试（持久化的 `consecutive_failures` 同步清零）。
+- **生命周期**：采集器在 `app.New` 末尾 `Start`（`DUNLIN_MONITORING_ENABLED=false` 时为 no-op）。退出时
+  `App.Shutdown` 与 HTTP 优雅退出、终端会话结束并行：`monitoring.Stop` 取消调度循环与在途采集（取消连接/会话）、
+  等待采集 goroutine 结束，受 `DUNLIN_SHUTDOWN_TIMEOUT` 约束；在途采集的样本在取消前已完成的部分仍会尽力落盘
+  （短超时、脱离取消的写上下文），随后才关库。`App.Close()` 也会先停采集器。可重复构造/启动/停止。
+- **配置变更**：全部在启动时读取；修改 `DUNLIN_MONITORING_*` 后重启生效。
+
+### 存储、保留与体积
+
+- 迁移 `0004_monitoring.sql`：`monitor_samples`（每样本一行基础指标，主键 `(host_id, ts)` `WITHOUT ROWID`）、
+  `monitor_processes`（**每样本一行**，`processes` 为紧凑 JSON 数组 `[pid, name, cpu_pct, memory_pct, rss_bytes]`，
+  同主键）、`monitor_host_state`（每主机状态）。所有指标列可空；除主键外没有额外二级索引（时间范围查询与按主机清理
+  都走主键）。时间戳为 Unix 毫秒（API 输出 RFC 3339）。
+- **Top 进程用一行紧凑 JSON 而不是每进程一行**：每 60s 每主机 5 个进程若各占一行会产生约 260 万行/年的索引与
+  写入放大；每样本一行让 `monitor_processes` 与基础样本同为 525,600 行/年，读取时展开为进程对象数组。
+- **保留与清理**：基础样本与 Top 进程共用 `DUNLIN_MONITORING_RETENTION`（默认 8760h = 1 年），同一截止时间一起删除；
+  启动时清理一次，之后每 `DUNLIN_MONITORING_CLEANUP_INTERVAL`（默认 30m）清理一次；按主机、按
+  `DUNLIN_MONITORING_PRUNE_BATCH`（默认 500 行/事务）分批删，每个事务很短，避免长写锁。清理不依赖采集是否成功，
+  服务重启后继续（**重启不会重置保留**）。
+- **级联删除**：删除主机时 `monitor_samples`/`monitor_processes`/`monitor_host_state` 通过 `ON DELETE CASCADE`
+  一并删除；**known_hosts 不受影响**（沿用“删除主机不删除 known_hosts”的约定）。
+- **磁盘占用（估算）**：默认 60s、Top 5、1 年时，每主机 525,600 条基础样本 + 525,600 行进程快照（各含 5 个进程）。
+  在本机用真实列宽实测约 **210 MB / 主机 / 年**（约 400 B/样本，基础样本与进程快照各约一半；SQLite 4 KiB 页开销已计入，
+  进程名偏短时更小，Top N 更大时更大）。5 台主机约 1 GB/年，10 台约 2.1 GB/年。要控制体积可调小保留期、调小 Top N
+  （`DUNLIN_MONITORING_TOP_N=0` 只存基础指标，约省 40–50%），或调大采集间隔。数字为估算/单机实测，未覆盖所有文件系统；
+  SQLite 文件增长后不会因清理而自动收缩（`VACUUM` 不在范围内），但页可复用。
+
+### 读取与安全
+
+- 读取接口全部是 `GET`，用现有登录会话 Cookie 鉴权，不需要 CSRF token；错误格式/结果码沿用现有约定（新增 `sample_not_found`）。
+- 读取接口**不写审计**（监控页会频繁轮询）；自动采集也不逐条写审计（仅服务端日志），避免噪声。
+- 日志不输出密码、私钥、口令、代理密码、令牌、完整远程输出或 `/proc` 内容；失败状态只保存稳定分类字符串。
+- 采集使用统一的 `DialHost`，所以主机密钥的确认与指纹变化拒绝与终端一致；后台采集不会修改 known_hosts。
+
+### 测试
+
+- `internal/monitoring` 单测：采集脚本输出解析（完整/缺失段→`NULL`/坏行/非 Linux `unsupported`）、脚本模板占位符与
+  `sh -n` 语法检查、在本机（Linux）真实执行脚本并解析、后台调度/并发上限（stub HostSource 统计峰值）、失败退避与
+  封顶、`Stop` 中断在途采集且不记录失败、可重复启动/停止、禁用时不采集、保留清理（样本与进程同一截止时间）。
+- `internal/app/monitoring_test.go` 集成测试（真实 HTTP + 真实 SQLite + `httptest` + 进程内 SSH 服务器 `sshtest`
+  的可控 `exec` 处理器 + 假时钟）：采集→入库→latest/history/processes/status 读取、历史降采样与桶对齐、参数校验
+  与错误映射（400/404、`sample_not_found`、未认证 401）、失败分类（`exec_failed`/`unsupported_host`/`parse_failed`）、
+  `host_key_unverified` 不触发信任且不复制密码到日志、缺少凭据、退避防重试与指数增长、主机配置/凭据变更重置退避并
+  立即重试、恢复后成功且保留失败历史、重启后数据保留并继续清理、删除主机级联清理、禁用采集时读取仍可用、
+  关闭不泄漏 goroutine。
+- `internal/metricstore` 单测：NULL 存储（`SQL NULL` 非 0）、同一时间戳替换、成功/失败状态与重置、分桶聚合与
+  空桶省略、1440 桶上限、按批清理（样本与进程）、删除主机级联且 known_hosts 保留。另有一个默认跳过的
+  `TestSizeProbe`（`DUNLIN_SIZE_PROBE=1`）用于复测一年数据体积。
+- `internal/database` 新增监控迁移形态测试（可空列、`(host_id, ts)` 主键、无二级索引、级联删除与 known_hosts 保留）。
+- `internal/sshtest` 增加可选的 `ExecHandler`（默认关闭，不影响既有测试）；`go test -race` 覆盖
+  `./internal/monitoring/`、`./internal/metricstore/` 与 `./internal/app/ -run TestMonitoring`。
 
 ## 安全设计
 
@@ -598,6 +692,10 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
   HTTP 代理（含认证与错误口令）以及快速连接；`internal/hosts` 测试验证 `DialHost` 返回的客户端可直接用于 SFTP。
 - 进程内测试 SSH 服务器与 SOCKS5/HTTP 代理在 `internal/sshtest`（仅测试使用）：支持密码/公钥认证、
   `direct-tcpip` 转发与 `sftp` 子系统请求、主机密钥指纹；不需要外网或真实 SSH 服务。
+- 监控部分：`internal/monitoring` 单测与 `internal/app/monitoring_test.go` 集成测试覆盖 5D 的采集/解析/存储/降采样/
+  退避/重置/重启/级联/关闭路径（详见上文“主机监控采集与保留”节的测试列表）；监控测试不等待真实的 60s 周期：
+  使用假时钟、显式 `CollectMonitoringNow`/`SweepMonitoringNow` 与可配置短间隔（后台循环测试用 15–20ms），
+  采集窗口由 `sshtest` 的 exec 处理器模拟，不启动真实远程主机。
 - 单元测试覆盖配置解析与校验、迁移幂等/约束、AES-GCM 加解密、TOTP RFC 6238 向量与重放窗口、
   Argon2id 哈希/校验、恢复码生成与规范化、失败限速器、Origin/客户端 IP/WebSocket 同源与 Cookie/CSP 辅助逻辑、
   主机密钥 ID/pending token 签名与过期、sshconn 的认证/主机密钥/代理/跳板机/超时行为。
@@ -618,6 +716,9 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
   Range 解析、安全 `Content-Disposition`、并发限制器与 UTF-8 截断。`internal/sshtest` 增加进程内 SFTP 子系统
   （`ServerOptions.SFTPRoot`），复用现有 SSH 认证/主机密钥路径。
 - SFTP 关键并发路径：`go test -race ./internal/sftp ./internal/app -run 'TestSFTP'`（已验证通过）。
+- 监控并发路径：`go test -race ./internal/monitoring/ ./internal/metricstore/` 与
+  `go test -race ./internal/app/ -run TestMonitoring`（调度/退避状态锁、并发上限、取消与 SQLite 写入）；在 2 核测试机上
+  单次约 10–20 秒。
 
 ## 关键决策记录
 
@@ -658,12 +759,26 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
 | 背压 | 每接入字节有界发送队列；写满时 SSH 读取阻塞（端到端背压）；持续满 5s 丢弃接入（`4002`）并挂起 | 不静默丢输出；慢浏览器不拖垮 SSH 会话与 VT 状态 |
 | 关闭标签 | 浏览器 `close` 事件 `action=suspend|end`；关闭码 4000/4001/4002/4003/4004 表达可重连性 | 把“挂起/结束 SSH”的选择显式化（B8），客户端可据关闭码决定是否退避重连 |
 | 会话清理 | 不自动回收；`DELETE` 只允许删除已结束记录，运行中/已挂起需先 `/end` | B11 明确不自动回收；避免误删仍在运行的 shell |
-| 优雅退出 | 并行执行 `srv.Shutdown` 与终端管理器结束全部会话（`server_shutdown`、`4004`、审计），再关库 | 被 hijack 的 WebSocket 不受 `http.Server.Shutdown` 管理，必须显式关闭；共享 `DUNLIN_SHUTDOWN_TIMEOUT` |
+| 优雅退出 | 并行执行 `srv.Shutdown`、终端管理器结束全部会话（`server_shutdown`、`4004`、审计）与采集器停止（取消在途采集、等待写入），再关库 | 被 hijack 的 WebSocket 不受 `http.Server.Shutdown` 管理，必须显式关闭；终端与监控共享 `DUNLIN_SHUTDOWN_TIMEOUT` |
+| 监控采集方式 | 服务端每台已保存主机定时通过 `hosts.DialHost` 跑一个只读 POSIX shell 脚本（`sh -s`，脚本走 stdin），只依赖 `/proc`、`/sys` 与基础 POSIX 工具，不装 agent | 需求明确“不用 agent”；复用统一连接路径与 known_hosts 校验；BusyBox/NAS 也能用 |
+| 监控采样口径 | 脚本内两次快照 + `sleep` 采样窗口（默认 1s）取差值；CPU/磁盘 I/O/网络速率/Top 进程 CPU 同一窗口；负载/内存/容量/温度/uptime/进程数为采集时读数；缺失→`NULL` 不伪造 0 | 明确、可复现、无需跨周期状态；单指标缺失不影响整次采集；非 Linux 主机记 `unsupported_host` |
+| 监控失败与退避 | 每主机独立指数退避 60s→15m 封顶；失败分类字符串持久化；配置/凭据/known_hosts 变更重置退避；重复失败降级日志 | 避免失败主机每 60s 打满日志；后台采集绝不触发交互式信任或自动 `trust` |
+| 监控存储 | `monitor_samples` 每样本一行；`monitor_processes` 每样本一行紧凑 JSON `[pid,name,cpu_pct,memory_pct,rss_bytes]`；两表 `(host_id, ts)` 主键且无二级索引；`monitor_host_state` 保存最近成功/失败/连续失败 | 1 年 1 主机约 52.5 万样本 + 52.5 万进程行（而非 260 万进程行），控制行/索引/写入放大；读取时展开为进程数组；删除主机 `ON DELETE CASCADE`，known_hosts 不动 |
+| 监控保留 | 基础样本与 Top 进程共用同一保留期（默认 8760h），启动时与每 30m 清理一次，按主机按批（默认 500 行/事务）删除 | 用户已确认 Top 进程同保留期；按批短事务控制 SQLite 写锁；重启不重置保留 |
+| 监控读取 API | `GET /hosts/{id}/monitoring/{history,latest,processes}`、`GET /monitoring/status`；Cookie 会话鉴权，GET 无 CSRF；不写审计 | 供监控界面与后续 Agent API 使用；高频轮询不应产生审计噪声；沿用现有错误格式 |
+| 监控历史降采样 | 服务端按 Unix 纪元对齐的整秒桶，`auto` 保证不超过 `max_points`（默认/最大 1440）；只返回有样本的桶；比率取平均、总量取最大 | 图表/面板友好；空桶不补 0；显式过小桶宽返回 `validation_error` 而非悄悄改宽 |
 
-## 尚未实现 / 已知限制（截至 BT4）
+## 尚未实现 / 已知限制（截至 BT5）
 
 - 前端嵌入与静态资源服务：`/` 目前返回 JSON `404 not_found`；`CSP` 已为新前端预留，但 `style-src` 可能需要复核。
-- 监控采集、API Key/Agent API 等：尚未实现；后续模块必须复用 SSH 连接层（`DialHost`/`DialQuick`）。
+- API Key 与 Agent API：尚未实现；后续模块必须复用 SSH 连接层（`DialHost`/`DialQuick`）。
+- 监控：只面向提供 Linux `/proc` 的主机（非 Linux → `unsupported_host`，无数据）；磁盘容量/磁盘 I/O/网络速率/温度是
+  聚合后的单一标量（不按挂载点、块设备、网卡、传感器分行存储）；温度只识别常见 hwmon 名称（coretemp/k10temp/zenpower/
+  cpu_thermal/soc_thermal/cpu-thermal/acpitz 与 nvme/drivetemp）；采样窗口最小 1s，因此每台主机的每次采集至少占用
+  `采集时间 + 窗口`；CPU/进程 CPU 的差值是单次窗口值，可能比跨周期差值更抖。监控读取接口仅有 Cookie 会话鉴权
+  （Agent API 的 API Key 监控读取权限在后续阶段接入）；监控数据不参与审计，读取也不写审计；无按主机开关监控
+  （关闭采集是全局 `DUNLIN_MONITORING_ENABLED`）；无数据导出、无阈值告警、无 Prometheus 指标（不属于本期范围）。
+  已存样本不做 `VACUUM`，清理后 SQLite 文件不会自动缩小（页会复用）。
 - SFTP（BT4）已知限制见本节末尾的 SFTP 条目。
 - 终端目前只支持**已保存主机**（`host_id`）；终端快速连接（不保存主机，A15 的终端形态）尚未接入。创建会话时若主机密钥
   未信任或指纹变化，返回 `409 host_key_unverified` / `409 host_key_mismatch`（不返回 pending token，需先走
