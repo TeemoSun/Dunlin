@@ -13,8 +13,10 @@
 | 路径 | 内容 | 谁可以写 |
 | --- | --- | --- |
 | `backend/` | Go 后端、迁移、测试、`backend/README.md`、`backend/API.md` | 后端子智能体 / lead |
-| `design/demo/` | Tideline 静态 HTML Demo、字体、预览图与说明 | 前端设计任务 / lead |
-| `docs/` | 功能候选、范围决策、审查、交付分期 | lead；改变已确认范围需用户同意 |
+| `frontend/` | 正式 React 前端（Vite + TypeScript）：组件、页面、样式、测试与说明 | 前端实现子智能体 / lead |
+| `design/demo/` | Tideline 静态 HTML Demo、字体、预览图与说明（视觉参考，非正式实现） | 前端设计任务 / lead |
+| `backend/internal/webui/`、`Makefile`、`scripts/` | 前端嵌入（go:embed）与构建入口 | lead / 构建任务 |
+| `docs/` | 功能候选、范围决策、审查、交付分期、部署 | lead；改变已确认范围需用户同意 |
 | `PRODUCT.md`、`README.md`、`AGENTS.md` | 产品上下文、项目说明、本文件 | lead / 用户确认 |
 
 规则：
@@ -31,7 +33,8 @@
 - 每个后端子智能体完成当前阶段后停下，不要自行开始下一阶段。lead 验证、提交后再分配下一阶段任务。
 - 当前后端阶段、负责人与进度以任务板及 `README.md` 的进度表为准；写作用域相同的不同阶段任务不应同时进行。
 - 后端实现者只负责 `backend/`；前端设计/实现者只负责 `design/demo/` 或后续 `frontend/`；lead 负责验收、提交与整合。
-- 前端正式实现尚未开始；设计任务由 lead 在主会话推进。未经用户确认，不改已定视觉方向。
+- 正式前端在 `frontend/`（Vite + React + TypeScript），以 `DESIGN.md` 为准、`design/demo/` 为已确认的视觉稿；一个阶段可有一个前端子智能体，不同阶段可并行于独立 git worktree，由 lead 合并。未经用户确认，不改已定视觉方向。
+- `frontend/` 构建产物不提交：用 `make build`（或 `make frontend && make sync-web && make build`）把 `frontend/dist` 同步到 `backend/internal/webui/dist` 后嵌入 Go 二进制；Docker 在 Node 阶段构建前端。干净 checkout 未构建时后端返回“前端未构建”占位页，这是预期行为。CSP 保持 `script-src 'self'; style-src 'self'`，不要引入内联脚本/样式或 CDN。
 - 讨论状态、阻塞与验证结果写入任务说明或汇报；不要只口头完成而不留证据。
 
 ## 提交与推送（git）
