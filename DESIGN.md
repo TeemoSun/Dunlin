@@ -418,6 +418,14 @@ Dunlin 的界面是一间安静的海岸观测站：深色的主机侧栏像夜�
 - **样式**：`src/styles/monitor.css` 全部 `monitor-*` 前缀，复用 `--chart-*` 信号色、等宽读数与既有圆角/边线；无投影、无渐变；980px 断点堆叠、720px 收窄；亮色主题下信号色使用浅色主题的 chart token。
 - **限制（真实）**：无图表 tooltip/缩放/十字线、无进程历史或跳转、无 UI 触发采集；时间按浏览器本地时区显示；header 中的 60s 采样/1 年保留为文档默认值说明而非读取运行配置。
 
+### 收尾阶段（C3 / C27 / I5 / I6 / I23）实现补充
+- **侧栏折叠与宽度**：≥981px 时顶栏提供 rail-toggle 折叠/展开侧栏（`dunlin.rail` 持久化）；侧栏右缘为 `role="separator"` 拖拽把手（220–420px、默认 272px、双击复位、←/→/Home/End/Enter 键盘可调，`dunlin.railWidth` 持久化）。宽度通过 CSSOM 变量 `--rail-width` 下发（不使用内联静态样式，不改 CSP）。<980px 的抽屉行为与焦点管理保持不变；折叠只用顶栏按钮恢复（不做图标 rail）。
+- **标签分组与拖拽**：标签栏在分组时显示轻量的组标题（可折叠、可重命名、可删除；组为客户端视图状态，**不持久化**），标签可拖拽到组内/组间，落点为 `--accent` 的 2px 细线（class 表达，不注入内联样式）；Alt+Shift+←/→ 可作为键盘重排队；标签重命名支持双击/F2/右键菜单（`PUT /terminal/sessions/{id}`），重命名后清除该标签的远程 OSC 标题覆盖；右键菜单为自定义 `role="menu"`（ContextMenu/Shift+F10 打开，方向键/Home/End 导航，Escape/外点/滚动关闭，焦点回原处）。排序与分组同样不持久化，刷新回到服务端顺序。
+- **移动端底部标签栏（<720px）**：显示 Terminal / Files / Monitor（有主机时）与 Servers、API keys；`aria-current` 标记当前页；底部使用 `env(safe-area-inset-bottom)`；此时隐藏顶栏的分段切换；不与终端按键条重叠（按键条在终端框内、底部栏之下）。安全区适配包含顶栏 `viewport-fit=cover` + 顶/底安全区 padding。
+- **触摸手势（终端区）**：双指缩放调整终端字号 9–20px（`pointerType` 过滤，鼠标不触发），显示短暂字号提示，不持久化；长按 500ms 选中词（xterm 公开 buffer API + `term.select`），弹出小操作条（Copy / Select all / Paste / Cancel），≥721px 设备不渲染；终端区 `touch-action: pan-y` 保持原生单指滚动、禁止浏览器双指缩放页面。
+- **加载骨架**：共享 `Skeleton`（`role="status"` + `aria-busy`，bars aria-hidden，加载文案作为可访问名）用于 Servers / API keys / Audit / 终端首载 / Files 首载 / Monitor 首载以及主区域；条块用 `--panel-2`，仅 160ms label 淡入，`prefers-reduced-motion` 下关闭；不引入布局跳动；未对 Settings 会话/账号与侧栏主机列表加骨架。
+- **样式归属**：本阶段新增 `src/styles/polish.css`（`polish-`/`rail-`/`skeleton-`/`mobile-` 等前缀）；其中对 `.term-tab-list { gap: 0 }` 与 `.term-tab-section` 的覆盖用于让分组标题作为标签行内元素，只在有分组时生效；不修改 components.css 既有规则。
+
 ## Do's and Don'ts
 
 ### Do:
