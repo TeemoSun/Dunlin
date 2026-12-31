@@ -23,6 +23,10 @@ import type {
   TotpSetupResponse,
   TrustHostKeyInput,
   TrustHostKeyResponse,
+  CreateTerminalSessionInput,
+  TerminalSession,
+  TerminalSessionListResponse,
+  TerminalSessionState,
 } from './types';
 
 export function getAuthStatus(): Promise<AuthStatus> {
@@ -211,4 +215,52 @@ export function disableTotp(input: { password: string; code: string }): Promise<
     body: input,
     unauthorized: 'ignore',
   });
+}
+
+// ---------------------------------------------------------------------------
+// Terminal sessions (backend/API.md §5B.3). Appended here to keep the
+// terminal feature self-contained; the websocket itself is opened by
+// src/terminal/connection.ts because apiRequest only speaks JSON.
+// ---------------------------------------------------------------------------
+
+export function listTerminalSessions(state?: TerminalSessionState): Promise<TerminalSessionListResponse> {
+  const query = state ? `?state=${encodeURIComponent(state)}` : '';
+  return apiRequest<TerminalSessionListResponse>(`/terminal/sessions${query}`);
+}
+
+export function createTerminalSession(input: CreateTerminalSessionInput): Promise<TerminalSession> {
+  return apiRequest<TerminalSession>('/terminal/sessions', { method: 'POST', body: input });
+}
+
+export function getTerminalSession(id: string): Promise<TerminalSession> {
+  return apiRequest<TerminalSession>(`/terminal/sessions/${encodeURIComponent(id)}`);
+}
+
+export function renameTerminalSession(id: string, title: string): Promise<TerminalSession> {
+  return apiRequest<TerminalSession>(`/terminal/sessions/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: { title },
+  });
+}
+
+export function suspendTerminalSession(id: string): Promise<TerminalSession> {
+  return apiRequest<TerminalSession>(`/terminal/sessions/${encodeURIComponent(id)}/suspend`, {
+    method: 'POST',
+  });
+}
+
+export function resumeTerminalSession(id: string): Promise<TerminalSession> {
+  return apiRequest<TerminalSession>(`/terminal/sessions/${encodeURIComponent(id)}/resume`, {
+    method: 'POST',
+  });
+}
+
+export function endTerminalSession(id: string): Promise<TerminalSession> {
+  return apiRequest<TerminalSession>(`/terminal/sessions/${encodeURIComponent(id)}/end`, {
+    method: 'POST',
+  });
+}
+
+export function deleteTerminalSession(id: string): Promise<void> {
+  return apiRequest<void>(`/terminal/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

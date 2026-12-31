@@ -16,6 +16,7 @@ function authenticatedRoutes(
     'GET /api/v1/api-keys': () => jsonResponse(200, { api_keys: [] }),
     'GET /api/v1/audit-logs?limit=50': () => jsonResponse(200, { items: [], next_before: null }),
     'GET /api/v1/auth/sessions': () => jsonResponse(200, { sessions: [] }),
+    'GET /api/v1/terminal/sessions': () => requests.terminalSessions([]),
     ...overrides,
   });
 }
@@ -96,7 +97,7 @@ describe('host workspace', () => {
     authenticatedRoutes();
     const { user: actor } = renderApp('/hosts/1');
 
-    expect(await screen.findByText('Terminal arrives in a later phase')).toBeInTheDocument();
+    expect(await screen.findByText('No open sessions on atlas')).toBeInTheDocument();
     const viewSwitch = screen.getByRole('navigation', { name: 'Host views' });
     await actor.click(within(viewSwitch).getByRole('link', { name: 'Files' }));
     expect(await screen.findByText('Files arrive in a later phase')).toBeInTheDocument();

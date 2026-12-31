@@ -11,6 +11,7 @@ import {
   hostUserAtAddress,
 } from '../hosts/presentation';
 import { useI18n } from '../i18n/I18nProvider';
+import { TerminalWorkspace } from '../terminal/TerminalWorkspace';
 import { ViewState } from './ViewState';
 import { FilesWorkspace } from './host/FilesWorkspace';
 import { MonitorWorkspace } from './host/MonitorWorkspace';
@@ -19,27 +20,6 @@ interface HostWorkspacePageProps {
   hostId: string;
   view: HostView;
 }
-
-const VIEW_META: Record<
-  HostView,
-  { icon: 'sessions' | 'folder' | 'chart'; titleKey: 'host.placeholder.terminal.title' | 'host.placeholder.files.title' | 'host.placeholder.monitor.title'; textKey: 'host.placeholder.terminal.text' | 'host.placeholder.files.text' | 'host.placeholder.monitor.text' }
-> = {
-  terminal: {
-    icon: 'sessions',
-    titleKey: 'host.placeholder.terminal.title',
-    textKey: 'host.placeholder.terminal.text',
-  },
-  files: {
-    icon: 'folder',
-    titleKey: 'host.placeholder.files.title',
-    textKey: 'host.placeholder.files.text',
-  },
-  monitor: {
-    icon: 'chart',
-    titleKey: 'host.placeholder.monitor.title',
-    textKey: 'host.placeholder.monitor.text',
-  },
-};
 
 export function HostWorkspacePage({ hostId, view }: HostWorkspacePageProps) {
   const { t } = useI18n();
@@ -90,7 +70,6 @@ export function HostWorkspacePage({ hostId, view }: HostWorkspacePageProps) {
     );
   }
 
-  const meta = VIEW_META[view];
   const statusTone = hostStatus(host);
 
   return (
@@ -111,17 +90,12 @@ export function HostWorkspacePage({ hostId, view }: HostWorkspacePageProps) {
         </>
       }
     >
-      {view === 'files' ? (
+      {view === 'terminal' ? (
+        <TerminalWorkspace host={host} hosts={hosts} />
+      ) : view === 'files' ? (
         <FilesWorkspace host={host} />
-      ) : view === 'monitor' ? (
-        <MonitorWorkspace host={host} />
       ) : (
-        <ViewState
-          icon={meta.icon}
-          title={t(meta.titleKey)}
-          text={t(meta.textKey)}
-          note={t('host.placeholder.note')}
-        />
+        <MonitorWorkspace host={host} />
       )}
     </AppShell>
   );

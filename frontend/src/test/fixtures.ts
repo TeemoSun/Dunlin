@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import type { AuthSession, Host, HostGroup, User } from '../api/types';
+import type { AuthSession, Host, HostGroup, TerminalSession, User } from '../api/types';
 
 export function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -67,6 +67,30 @@ export function makeGroup(overrides: Partial<HostGroup> = {}): HostGroup {
   };
 }
 
+export function makeTerminalSession(overrides: Partial<TerminalSession> = {}): TerminalSession {
+  const id = overrides.id ?? '8f2a0c4b9d1e4f60a7b3c2d1e0f9a8b7';
+  return {
+    id,
+    title: 'atlas',
+    host_id: 1,
+    host_name: 'atlas',
+    address: 'atlas.lan',
+    port: 22,
+    username: 'teemo',
+    term: 'xterm-256color',
+    cols: 80,
+    rows: 24,
+    state: 'running',
+    attached: false,
+    ws_url: `/api/v1/terminal/sessions/${id}/ws`,
+    created_at: '2026-03-01T12:00:00Z',
+    updated_at: '2026-03-01T12:00:05Z',
+    attached_at: null,
+    ended_at: null,
+    ...overrides,
+  };
+}
+
 export type RouteHandler = (input: RequestInfo | URL, init?: RequestInit) => Response | Promise<Response>;
 export type RouteTable = Record<string, RouteHandler>;
 
@@ -114,6 +138,8 @@ export const requests = {
       error: { code: 'unauthenticated', message: 'Authentication is required.' },
     }),
   hosts: (hosts: Host[] = []) => jsonResponse(200, { hosts }),
+  terminalSessions: (sessions: TerminalSession[] = []) =>
+    jsonResponse(200, { sessions }),
   groups: (groups: HostGroup[] = []) => jsonResponse(200, { groups }),
   login: () =>
     jsonResponse(200, {

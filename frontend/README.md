@@ -1,28 +1,30 @@
-# Dunlin frontend — management pages
+# Dunlin frontend — Phase 1, management pages, terminal workspace
 
 React + TypeScript + Vite implementation of the **Tideline** design system for
 Dunlin: a self-hosted web terminal whose SSH sessions live on the server, not in
 the browser tab.
 
-The first phase delivered the application skeleton: design tokens and base
-components, a typed API client with CSRF handling, the full authentication
-lifecycle, the app shell with the real host list, bilingual copy, three-way
-theme preference, responsive layout, and tests.
+Phase 1 delivered the application skeleton: design tokens and base components,
+a typed API client with CSRF handling, the full authentication lifecycle, the
+app shell with the real host list, bilingual copy, three-way theme preference,
+responsive layout, and tests.
 
-The management-page phase (this worktree) replaces the four control-page
-placeholders with real, API-backed features: **Servers** (host CRUD, groups,
-write-only credentials, jump hosts, proxies, connection tests, host-key
-confirmation and recovery), **API keys** (one-time secrets, per-key
-permissions, revocation), **Audit log** (server-side filters, cursor paging,
-event detail), and **Settings** (password change, TOTP enrollment with QR and
-one-time recovery codes, active sessions, account facts). Terminal, SFTP and
-monitoring views remain explicit placeholders for later phases and say so on
-screen.
+The management-page phase replaced the four control-page placeholders with
+real, API-backed features: **Servers** (host CRUD, groups, write-only
+credentials, jump hosts, proxies, connection tests, host-key confirmation and
+recovery), **API keys** (one-time secrets, per-key permissions, revocation),
+**Audit log** (server-side filters, cursor paging, event detail), and
+**Settings** (password change, TOTP enrollment with QR and one-time recovery
+codes, active sessions, account facts).
 
-Visual authority is [`../DESIGN.md`](../DESIGN.md); the approved static comp is
-[`../design/demo/`](../design/demo/). Tokens, fonts, the notched-ring mark and
-the icon paths come from there. The demo's CSS was not copied wholesale:
-components are rebuilt with the design system's vocabulary.
+**Phase 2A adds the real terminal workspace** at `/hosts/:id/terminal`: xterm.js
+rendering, the session REST API, the terminal WebSocket protocol (replay, VT
+snapshot, live output, heartbeat, resize, close-tab handshake), automatic
+reattach and backoff reconnect, multi-session tabs with status/unread marks,
+the Sessions drawer (rename/suspend/restore/end/remove/clear ended), the
+close-tab dialog, the `Session rejoined` strip, search, copy/paste, safe
+http(s) links, the mobile key bar, and a keyboard-shortcut help panel. Terminal
+is now real; **Files and Monitor** remain explicit placeholders (next phase).
 
 ## Requirements
 
@@ -177,12 +179,14 @@ The remembered post-login target is kept in memory only and consumed once
 
 | Route | Status |
 | --- | --- |
-| `/setup`, `/login`, `/totp` | Implemented against the real API |
-| `/hosts/:id`, `/hosts/:id/files`, `/hosts/:id/monitor` | Shell implemented; each view is an explicit “arrives in a later phase” placeholder with no fake data |
+| `/login`, `/setup`, `/totp` | Implemented: full authentication flows on the real API |
+| `/hosts/:id/terminal` | Implemented: real terminal workspace (Phase 2A) — see below |
+| `/hosts/:id/files`, `/hosts/:id/monitor` | Shell implemented; each view is an explicit “arrives in a later phase” placeholder with no fake data |
 | `/servers` | Implemented: host list with groups/status/latency, create/edit/delete, groups dialog, write-only credentials, jump host/proxy, env vars, connection test, host-key trust and mismatch handling, Forget host key |
 | `/keys` | Implemented: list, create with one-time secret dialog, edit name/permissions, revoke; revoked keys stay listed read-only |
 | `/audit` | Implemented: real list, action/outcome filters, cursor pagination, expandable detail, empty/error states |
 | `/settings` | Implemented: password change, TOTP enrollment (QR + setup key + one-time recovery codes) and disable, active sessions, account facts, theme and language, sign-out |
+| `/` | Opens the first host workspace or the empty-host state |
 | unknown paths | Friendly 404 page |
 
 `/` opens the first host workspace when hosts exist (sorted by `sort_order`,
@@ -310,6 +314,213 @@ the API; nothing is invented by the UI.
 - `AuthProvider` gained `refreshSession()` (re-read `/auth/me` after account
   changes); `HostsProvider` gained `setHosts`/`setGroups` for immediate list
   updates after mutations, and `reload()` for a consistent refresh.
+
+## Terminal workspace (Phase 2A)
+
+### What is implemented
+
+All of this is wired to the real backend (`backend/API.md` §5B); nothing on the
+terminal view is synthetic.
+
+- **xterm.js** (`@xterm/xterm` 6 + `addon-fit`, `addon-search`,
+  `addon-web-links`; **no WebGL renderer**). True colour, Unicode/CJK and IME
+  composition work through xterm defaults; composition is never intercepted by
+  the page's key handling. Font is JetBrains Mono 13px (12px at ≤720px),
+  line-height 1.65, scrollback 5000. The theme maps the Tideline terminal ink
+  tokens (`--term-*`, dark in both light and dark UI themes); the only colour
+  not in `DESIGN.md` is the ANSI magenta/bright magenta (`#c79bd6` / `#d9b3e4`)
+  — see "Suggested DESIGN.md additions" below.
+- **Sessions REST**: list (`GET /api/v1/terminal/sessions`), create
+  (`POST`, saved hosts only with `host_id`), rename (`PUT`), `suspend` /
+  `resume` / `end`, and `DELETE` only for ended records. Creating a session
+  opens a WebSocket to its `ws_url`; the pending-token trust flow is never used
+  here. Refresh/return re-lists and reattaches to this host's live sessions.
+- **WebSocket protocol** (`src/terminal/protocol.ts`, `connection.ts`):
+  text frames are parsed as JSON control events (`hello`, `ping`, `pong`,
+  `title`, `state`, `ended`, `error`); binary frames carry a one-byte tag
+  (`1` replay, `2` snapshot, `3` output) and are written to xterm in wire order.
+  `hello` → replay frames → snapshot → live output are delivered in order;
+  ArrayBuffer/TypedArray frames are handled synchronously and a Blob (browsers
+  that ignore `binaryType`) is read asynchronously behind an ordered queue so
+  it cannot overtake later frames. Unknown tags and empty frames are dropped.
+  The client sends `pong` for every server `ping`; input is binary only; resize
+  is debounced (120 ms), clamped to 1–1000 and sent only when the value changes.
+- **Close codes**: 4000 → suspended banner with Restore (no auto-reconnect);
+  4001 → taken-over banner with Reattach (no auto-reconnect); 4002 → reconnect
+  with exponential backoff (1s, 2s, 4s, 8s, capped at 15s); 4003 → ended banner
+  with the event's reason; 4004 → ended, "not restored after restart";
+  1008 → error banner, no retry. A 404/409/403 on the post-failure REST probe
+  stops retrying with "session no longer exists"; 503 reports server shutdown.
+  Backoff resets after a successful `hello`. Visibilitychange and `online`
+  nudge a pending retry / stalled heartbeat (browser background throttling).
+- **Rejoin strip**: shown when a tab is restored from an existing suspended
+  session or when a connection returns after a drop. "browser away X" is only
+  shown when the client measured the gap or the server has both an attachment
+  and a suspension (`updated_at` is the suspend time); otherwise the neutral
+  "scrollback restored" copy is used. `replay_truncated` appends "earlier output
+  trimmed". The timestamp is the client reattach time, hidden at ≤720px.
+- **Tabs**: one tab per live session on the current host, status mark (online
+  dot / suspended ring / ended), remote OSC title sync (fallback: session
+  title), unread dot when a non-active pane receives live output (cleared on
+  activation), close button opens the close-tab dialog. Ended records are not
+  auto-opened as tabs; they stay in the Sessions drawer.
+- **Sessions drawer**: all sessions ordered running → suspended → ended, host
+  name, state badge, real timestamps and end reason, Rename (1–100 characters,
+  control characters rejected, saves via `PUT`), Suspend, Restore, End, Remove
+  (ended only), Clear ended (deletes all ended records). The drawer traps
+  focus, closes on Escape/backdrop and restores focus. Failures are announced
+  in the drawer; nothing is optimistically invented.
+- **Close-tab dialog**: Suspend (default) / End SSH session; Suspend or End on
+  a live attached pane is sent as `{"type":"close","action":...}` over the
+  socket, falling back to `POST /suspend` / `POST /end` if the handshake is not
+  acknowledged within 2.5 s or the session is not attached. Closing an ended
+  tab only removes the pane.
+- **Reconnect / error banners** with actions: Retry now, Restore, Reattach, New
+  session, Open Sessions, Close tab. The topbar keeps the host's probe latency;
+  the tab mark and banner show the terminal's connection state.
+- **Creation failures** are mapped by the stable result codes
+  (`host_key_unverified`, `host_key_mismatch`, `credential_missing`,
+  `credential_unreadable`, `private_key_invalid`,
+  `private_key_passphrase_required`, `auth_failed`, `connection_failed`,
+  `too_many_sessions`, `not_found`, `server_shutting_down`, `network_error`,
+  `validation_error`) to a cause and an action. Host-key and credential codes
+  link to Servers ("Open Servers") and a Try again button; `too_many_sessions`
+  points at Sessions; there is no invented "trust" button.
+- **Copy/paste**: Ctrl+Shift+C / Cmd+C copies the selection to the clipboard
+  API (with a "nothing selected" / denied-access message); Ctrl+Shift+V /
+  Cmd+V reads the clipboard and hands it to xterm, so xterm's bracketed-paste
+  mode still applies. Native menu paste keeps working through xterm's own
+  paste listener. Denied clipboard permission shows an actionable message.
+- **Search**: Ctrl/Cmd+F opens a Tideline search bar over the terminal (input,
+  previous/next, result count or "No results", close, Esc closes, Enter / Shift
+  + Enter navigate). Search covers the xterm scrollback on this page.
+- **Links** (`addon-web-links`): only `http:`/`https:` URLs are opened; others
+  are ignored; opened with `noopener,noreferrer`.
+- **Mobile key bar** at ≤720px: Esc, Ctrl (arms a one-shot modifier for the next
+  typed character or key: a–z → 0x01–0x1a, `[` etc. mapped as in a real
+  terminal), Tab, arrows (honouring xterm's application-cursor-key mode),
+  Home, End. Safe-area padding is respected; the bar scrolls horizontally.
+- **Shortcuts**: Ctrl/Cmd+Shift+C/V (copy/paste), Ctrl/Cmd+F (search), Alt+T
+  (new session), Alt+W (close active tab → dialog), Alt+↑/↓ (previous/next
+  tab), Alt+? (shortcut help). The help panel is also reachable from the
+  keyboard icon beside the tabs and lists only these shortcuts. Alt shortcuts
+  are handled in the capture phase so they work while the terminal has focus;
+  they do not fire while the search box or rename input is focused. Plain keys
+  (`?` etc.) are never intercepted inside the terminal.
+
+### How the pieces fit
+
+- `src/terminal/protocol.ts` — pure frame decoder, control-event parser and
+  client message encoder.
+- `src/terminal/connection.ts` — `TerminalSocket`: one WebSocket, heartbeat
+  `pong`, resize debounce, close-tab handshake, close-code policy, backoff,
+  REST probe, visibility/login nudges. Framework-free and unit-tested.
+- `src/terminal/reconnect.ts` — pure close-code → action and backoff policy.
+- `src/terminal/TerminalPane.tsx` — one session: xterm, addons, socket, banners,
+  rejoin strip, search bar, mobile key bar.
+- `src/terminal/TerminalWorkspace.tsx` — tab bar, REST actions, drawer/dialog
+  state, global shortcuts.
+- `src/terminal/SessionsDrawer.tsx`, `CloseTabDialog.tsx`, `ShortcutsPanel.tsx`,
+  `useModalFocus.ts`, `keybar.ts`, `terminalTheme.ts`, `format.ts`.
+- `src/terminal/xtermBridge.ts` — the CSP bridge (see below).
+- `src/styles/terminal.css` — all terminal-specific styles, every selector
+  prefixed `term-` or using the demo's `rejoin-*` names; `components.css` is
+  untouched.
+- Appended, not reordered: `src/api/endpoints.ts`, `src/api/types.ts`,
+  `src/i18n/messages.ts` (en then zh, both at the end), `src/components/Icon.tsx`.
+  `src/pages/HostWorkspacePage.tsx` switches only the `terminal` view to the
+  workspace; `src/main.tsx` imports the xterm CSS and `terminal.css`.
+
+### xterm and CSP (important for embedding)
+
+The production CSP is `style-src 'self'` with no `'unsafe-inline'`. xterm 6
+themes itself by **creating `<style>` elements at runtime** (ANSI palette, row
+metrics, cursor/selection, scrollbar) and by setting a few `style="..."`
+attributes. Under the production CSP Chrome blocks both: the terminal renders,
+but black-on-white and with broken row metrics (verified with headless Chrome
+against the exact CSP above).
+
+`src/terminal/xtermBridge.ts` fixes the `<style>` case without touching xterm:
+a single MutationObserver mirrors the text of every `<style>` xterm creates
+into a **constructable stylesheet** (`new CSSStyleSheet()`, `replaceSync`,
+`document.adoptedStyleSheets`). Constructable stylesheets are not subject to
+`style-src`, so the same rules apply. Verified under the production CSP:
+794 rules adopted, ANSI colours/fonts/metrics correct, scrolling and selection
+work. The bridge is installed lazily on the first terminal and is a no-op where
+constructable stylesheets are unavailable (jsdom, old browsers) — xterm then
+renders with whatever styling CSP permits.
+
+Consequences for the lead / embed phase:
+
+- **No CSP change is required.** `dist/index.html` has no inline script, no
+  inline style and no `<style>`; the only JS/CSS/fonts are hashed same-origin
+  assets. `style-src 'self'` stays.
+- The browser still logs "Applying inline style violates ... style-src 'self'"
+  for xterm's own `<style>` writes (and for the `style="..."` attributes on
+  minimum-contrast cells). The former are harmless and mirrored; the latter are
+  not used because `minimumContrastRatio` is 1. If CSP logging is considered
+  noise, the only clean fix is adding a hash/nonce for xterm's runtime styles,
+  which is not worth it for a self-hosted single-admin app — record it as a
+  known limitation instead.
+- Do **not** add a `style-src-attr` relaxation; nothing in this frontend needs
+  inline style attributes. React `style` props are not used for static styling.
+- The Vite dev proxy now forwards WebSocket upgrades (`ws: true`) and rewrites
+  the upgrade `Origin` to the backend target, because the Go server rejects a
+  WebSocket whose Origin is not the deployment origin. This is development-only;
+  production is same-origin.
+
+### Known limits and not done (Phase 2A)
+
+- **Search highlighting** uses the search addon's decorations, which rely on
+  xterm's proposed `registerDecoration` API — hence `allowProposedApi: true` for
+  the terminal instance. No other proposed API or renderer is used. Without it
+  the addon reports no match count. This is a deliberate, documented trade-off;
+  if a future xterm makes decorations stable, remove the flag.
+- **C3 partial**: tabs are not draggable, not reorderable and have no context
+  menu; rename is in the Sessions drawer (not on the tab). Dividers: multi-tab
+  works, grouping does not.
+- **C27 partial**: pinch-zoom, long-press selection and touch-safety research
+  were not implemented; the mobile key bar and safe-area padding are.
+- **C13 partial**: scrollback is fixed at 5000 client-side and not
+  user-configurable (server uses `DUNLIN_TERMINAL_SCROLLBACK_LINES`).
+- **C11**: the terminal ink stays dark in both themes (per DESIGN.md); there is
+  no per-terminal light palette or built-in theme picker beyond that.
+- **Unread** is a per-tab dot; there is no title-bar flash or sound (C21 out of
+  scope).
+- Tab titles follow OSC 0/2 from the shell and fall back to the session title;
+  the document title is still "Dunlin".
+- "browser away X" can be shortened by a rename on a suspended session (the
+  server's `updated_at` moves with any metadata change) — it is a lower bound,
+  not an invented value; the neutral copy is used when no data exists.
+- Ended sessions are not auto-opened as tabs; an ended tab stays until you
+  close it, with a "Session ended" banner.
+- No screen-reader optimisation beyond xterm's own accessibility manager
+  (accessibility is out of scope this phase).
+- The `tab` key bar button sends a plain TAB (the terminal's own key handling
+  handles Shift+Tab); Ctrl arming applies to the next typed key or the next key
+  bar key where mapped.
+
+### Suggested DESIGN.md additions (for the lead)
+
+- A `--term-magenta` / `--term-bright-magenta` token pair (currently
+  `#c79bd6` / `#d9b3e4` inline in `terminalTheme.ts`), and selection colours
+  (`rgba(143, 224, 210, 0.28)` / inactive `0.16`, with `--term-strong` as the
+  selection foreground) so the ANSI selection is documented.
+- A short "Terminal workspace / xterm CSP bridge" note: runtime `<style>` from
+  xterm is mirrored into a constructable stylesheet; CSP stays `'self'`.
+- Document the shortcut table (the set listed above) in the Terminal section;
+  currently it is only in the app's help panel and this README.
+
+### How to exercise it
+
+Start the backend and Vite as in "Development against the backend", add a host
+with Server editing (or `PUT /api/v1/hosts/{id}/credential` + a connection test
+to trust the key), then open `/hosts/:id`. Sessions created elsewhere (another
+browser) are listed by `GET /api/v1/terminal/sessions`; use the Sessions
+drawer. To test reattach: run a command that produces output, reload the page,
+and confirm the tab comes back with `Session rejoined` and the scrollback. To
+test the close dialog: close the tab and choose Suspend (session appears as
+Suspended in the drawer; Restore brings it back) or End.
 
 ## Theme, language and self-hosted assets
 
@@ -507,8 +718,9 @@ Known limitations / not implemented in this phase:
   remaining count (unlike the static demo).
 - Revoking the **current** session is not offered in Settings (sign-out is the
   explicit way out), matching the API's “current clears the cookie” behavior.
-- The **session drawer / terminal tabs**, Terminal, Files and Monitor views are
-  still labelled placeholders from the previous phase.
+- **Files and Monitor** views are still labelled placeholders from the previous
+  phase; **Terminal** is implemented (see the terminal section and its known
+  limits).
 - Accessibility is baseline (labels, focus, dialog Escape/trap/restore), not a
   dedicated audit; PWA/native/WebGL/custom themes/additional languages remain
   out of scope.
@@ -564,9 +776,10 @@ over `frontend/src` reported 0 findings.
 
 ## Dependencies
 
-Runtime: `react@19.3.1`, `react-dom@19.3.1`, `qrcode@1.5.4` (used locally to
-render the TOTP enrollment QR as a PNG data URL; MIT, already in the
-package.json/lockfile for this phase — no new dependency was added).
+Runtime: `react@19.3.1`, `react-dom@19.3.1`, `@xterm/xterm@6.0.0`,
+`@xterm/addon-fit@0.11.0`, `@xterm/addon-search@0.16.0`,
+`@xterm/addon-web-links@0.12.0`, `qrcode@1.5.4` (QR for TOTP enrollment;
+MIT).
 Dev: `vite@7.3.8`, `@vitejs/plugin-react@5.2.0`, `typescript@5.9.3`,
 `vitest@5.1.2`, `jsdom@31.3.0`, `@testing-library/react@16.3.3`,
 `@testing-library/user-event@14.6.15`, `@testing-library/jest-dom@8.0.0`,
