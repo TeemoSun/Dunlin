@@ -12,6 +12,8 @@ import {
 } from '../hosts/presentation';
 import { useI18n } from '../i18n/I18nProvider';
 import { ViewState } from './ViewState';
+import { FilesWorkspace } from './host/FilesWorkspace';
+import { MonitorWorkspace } from './host/MonitorWorkspace';
 
 interface HostWorkspacePageProps {
   hostId: string;
@@ -109,12 +111,18 @@ export function HostWorkspacePage({ hostId, view }: HostWorkspacePageProps) {
         </>
       }
     >
-      <ViewState
-        icon={meta.icon}
-        title={t(meta.titleKey)}
-        text={t(meta.textKey)}
-        note={t('host.placeholder.note')}
-      />
+      {view === 'files' ? (
+        <FilesWorkspace host={host} />
+      ) : view === 'monitor' ? (
+        <MonitorWorkspace host={host} />
+      ) : (
+        <ViewState
+          icon={meta.icon}
+          title={t(meta.titleKey)}
+          text={t(meta.textKey)}
+          note={t('host.placeholder.note')}
+        />
+      )}
     </AppShell>
   );
 }
