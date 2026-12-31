@@ -1,0 +1,145 @@
+/*
+ * Tideline design tokens. Dark is the default theme; the light theme overrides
+ * the same semantic names. The rail and terminal tokens intentionally stay
+ * dark in both themes (the Readable Rail Rule).
+ *
+ * Source of truth: DESIGN.md. Numeric values mirror the approved design demo.
+ */
+
+@font-face {
+  font-family: 'Archivo';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/archivo-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Archivo';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/archivo-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  color-scheme: dark;
+  --font-ui: 'Archivo', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', ui-sans-serif, system-ui,
+    sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Surfaces */
+  --bg: #091316;
+  --surface: #0d1a1e;
+  --panel: #0e1d21;
+  --panel-2: #14292e;
+  --line: #1b3237;
+  --line-soft: #172b30;
+  --line-strong: #28474d;
+
+  /* Text */
+  --text: #e8f0ec;
+  --text-2: #b6c8c4;
+  --text-3: #8ba29f;
+  --text-4: #6c827f;
+
+  /* Accent — the one live signal */
+  --accent: #80d5c6;
+  --accent-strong: #a0e7da;
+  --accent-ink: #06201c;
+  --accent-tint: rgba(128, 213, 198, 0.1);
+  --accent-tint-strong: rgba(128, 213, 198, 0.18);
+
+  /* Semantic */
+  --warn: #d8b477;
+  --danger: #e68772;
+  --success: #8bd1a4;
+  --warn-tint: rgba(216, 180, 119, 0.14);
+  --danger-tint: rgba(230, 135, 114, 0.14);
+  --success-tint: rgba(139, 209, 164, 0.14);
+
+  /* Rail — night harbour, dark in both themes */
+  --rail: #0b1b1f;
+  --rail-2: #10262b;
+  --rail-active: #173a3f;
+  --rail-text: #e7f0ec;
+  --rail-muted: #90a8a4;
+  --rail-faint: #7b9390;
+  --rail-line: rgba(214, 235, 230, 0.1);
+  --rail-accent: #8fe0d2;
+
+  /* Terminal ink — dark in both themes */
+  --term-bg: #061012;
+  --term-bar: #0b2023;
+  --term-line: #18353a;
+  --term-text: #d6e5e0;
+  --term-strong: #f2faf7;
+  --term-muted: #819894;
+  --term-faint: #728c88;
+  --term-accent: #8fe0d2;
+  --term-blue: #8ab7e4;
+  --term-green: #8fd2a6;
+  --term-yellow: #d9bc85;
+  --term-red: #e28674;
+
+  /* Charts (reserved for the monitor phase) */
+  --chart-cpu: var(--accent);
+  --chart-memory: #8ab7e4;
+  --chart-network: #d9bc85;
+
+  /* Shape & motion */
+  --radius-sm: 7px;
+  --radius-md: 8px;
+  --radius-lg: 9px;
+  --radius-xl: 12px;
+  --radius-pill: 999px;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --speed: 160ms;
+  --ring: 0 0 0 1px var(--line-strong);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #e8ede7;
+  --surface: #eff4ef;
+  --panel: #f6f9f5;
+  --panel-2: #e7eee8;
+  --line: #d0ddd4;
+  --line-soft: #dfe8e1;
+  --line-strong: #b4c8be;
+  --text: #142a2c;
+  --text-2: #3a5453;
+  --text-3: #536b69;
+  --text-4: #6f8582;
+  --accent: #0f766e;
+  --accent-strong: #0b625b;
+  --accent-ink: #f1fbf8;
+  --accent-tint: rgba(15, 118, 110, 0.1);
+  --accent-tint-strong: rgba(15, 118, 110, 0.16);
+  --warn: #96631a;
+  --danger: #a94b37;
+  --success: #2e7b55;
+  --warn-tint: rgba(150, 99, 26, 0.1);
+  --danger-tint: rgba(169, 75, 55, 0.1);
+  --success-tint: rgba(46, 123, 85, 0.1);
+  --chart-cpu: var(--accent);
+  --chart-memory: #3f6e9e;
+  --chart-network: #936b1e;
+}
