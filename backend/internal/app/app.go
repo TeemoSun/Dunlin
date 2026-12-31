@@ -12,8 +12,10 @@ import (
 	"os"
 	"time"
 
+	"github.com/teemosun/dunlin/backend/internal/apikeys"
 	"github.com/teemosun/dunlin/backend/internal/audit"
 	"github.com/teemosun/dunlin/backend/internal/auth"
+	"github.com/teemosun/dunlin/backend/internal/commands"
 	"github.com/teemosun/dunlin/backend/internal/config"
 	"github.com/teemosun/dunlin/backend/internal/database"
 	"github.com/teemosun/dunlin/backend/internal/hostkey"
@@ -191,11 +193,27 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		return nil, fmt.Errorf("app: create terminal manager: %w", err)
 	}
 
+	apiKeySvc, err := apikeys.New(apikeys.Options{
+		Store:  apikeys.NewStore(db),
+		Audit:  auditSvc,
+		Logger: logger,
+		Now:    clock,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: create API key service: %w", err)
+	}
+	commandSvc, err := commands.New(hostSvc, auditSvc, logger)
+	if err != nil {
+		return nil, fmt.Errorf("app: create command service: %w", err)
+	}
+
 	srv, err := httpapi.New(httpapi.Options{
 		Auth:           authSvc,
 		Audit:          auditSvc,
 		Hosts:          hostSvc,
 		Terminal:       termMgr,
+		APIKeys:        apiKeySvc,
+		Commands:       commandSvc,
 		Logger:         logger,
 		PublicURL:      cfg.PublicURL,
 		TrustedProxies: cfg.TrustedProxies,

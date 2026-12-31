@@ -41,6 +41,12 @@ type ServerOptions struct {
 	// requests. When nil, shell input is drained and discarded (the behavior
 	// used by connection tests).
 	ShellHandler func(*Shell)
+	// ExecHandler, when set, receives each accepted "exec" request with the
+	// command string. It runs in its own goroutine and owns the session
+	// channel: it should write stdout/stderr and call Exit with the status.
+	// When nil, exec requests are refused (as before, existing tests are
+	// unaffected).
+	ExecHandler func(*Exec, string)
 }
 
 // Shell is a server-side shell handed to ServerOptions.ShellHandler.
@@ -67,6 +73,42 @@ func (s *Shell) Exit(status uint32) error {
 // Close closes the shell channel without sending an exit status.
 func (s *Shell) Close() error { return s.ch.Close() }
 
+// Exec is a server-side session handed to ServerOptions.ExecHandler.
+type Exec struct {
+	ch ssh.Channel
+}
+
+// Read reads anything the client sends on stdin (usually nothing).
+func (e *Exec) Read(p []byte) (int, error) { return e.ch.Read(p) }
+
+// Write sends bytes to the client's stdout.
+func (e *Exec) Write(p []byte) (int, error) { return e.ch.Write(p) }
+
+// WriteString sends a string to the client's stdout.
+func (e *Exec) WriteString(text string) (int, error) { return e.ch.Write([]byte(text)) }
+
+// WriteStderr sends bytes to the client's stderr.
+func (e *Exec) WriteStderr(p []byte) (int, error) {
+	_, err := e.ch.Stderr().Write(p)
+	return len(p), err
+}
+
+// WriteStderrString sends a string to the client's stderr.
+func (e *Exec) WriteStderrString(text string) (int, error) {
+	_, err := e.ch.Stderr().Write([]byte(text))
+	return len(text), err
+}
+
+// Exit sends exit-status and closes the session channel.
+func (e *Exec) Exit(status uint32) error {
+	_, err := e.ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
+	_ = e.ch.Close()
+	return err
+}
+
+// Close closes the session channel without sending an exit status.
+func (e *Exec) Close() error { return e.ch.Close() }
+
 // Server is an in-process SSH server that authenticates clients, accepts
 // "session" channels and forwards "direct-tcpip" channels (used for jump-host
 // tests). Subsystem requests for "sftp" are accepted so tests can verify that
@@ -75,6 +117,7 @@ type Server struct {
 	ln           net.Listener
 	config       *ssh.ServerConfig
 	shellHandler func(*Shell)
+	execHandler  func(*Exec, string)
 	hostKey      ssh.PublicKey
 	version      []byte
 	mu           sync.Mutex
@@ -140,6 +183,7 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		version:      []byte(version),
 		conns:        make(map[net.Conn]struct{}),
 		shellHandler: opts.ShellHandler,
+		execHandler:  opts.ExecHandler,
 	}
 	go s.acceptLoop()
 	return s, nil
@@ -299,6 +343,7 @@ func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 		go io.Copy(io.Discard, ch)
 	}
 	shellStarted := false
+	execStarted := false
 	for req := range reqs {
 		switch req.Type {
 		case "subsystem":
@@ -318,6 +363,20 @@ func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 					defer s.wg.Done()
 					s.shellHandler(shell)
 				}()
+			}
+		case "exec":
+			var payload struct{ Command string }
+			ok := !execStarted && !shellStarted && s.execHandler != nil &&
+				ssh.Unmarshal(req.Payload, &payload) == nil
+			_ = req.Reply(ok, nil)
+			if ok {
+				execStarted = true
+				exec := &Exec{ch: ch}
+				s.wg.Add(1)
+				go func(cmd string) {
+					defer s.wg.Done()
+					s.execHandler(exec, cmd)
+				}(payload.Command)
 			}
 		default:
 			_ = req.Reply(false, nil)

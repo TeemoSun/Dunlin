@@ -12,6 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/teemosun/dunlin/backend/internal/audit"
 	"github.com/teemosun/dunlin/backend/internal/termstore"
 )
 
@@ -27,6 +28,12 @@ type attachment struct {
 	ws      *websocket.Conn
 	actor   Actor
 	queue   *outQueue
+	// attachedAt, inputBytes and resizes describe the attachment's activity;
+	// they are used for the per-attachment audit entry written for Agent API
+	// WebSocket clients (API-key actors).
+	attachedAt time.Time
+	inputBytes atomic.Int64
+	resizes    atomic.Int64
 
 	closing   atomic.Int32
 	closeOnce sync.Once
@@ -35,11 +42,12 @@ type attachment struct {
 
 func newAttachment(s *session, ws *websocket.Conn, actor Actor, initial []outFrame, outputBufferBytes int) *attachment {
 	return &attachment{
-		session: s,
-		ws:      ws,
-		actor:   actor,
-		queue:   newOutQueue(initial, outputBufferBytes),
-		done:    make(chan struct{}),
+		session:    s,
+		ws:         ws,
+		actor:      actor,
+		queue:      newOutQueue(initial, outputBufferBytes),
+		done:       make(chan struct{}),
+		attachedAt: time.Now(),
 	}
 }
 
@@ -188,6 +196,19 @@ func (m *Manager) WSReady(ctx context.Context, id string) *Error {
 // Origin (WebSocketOriginAllowed), validated WSReady and verified that the
 // request is a WebSocket upgrade.
 func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request, id string, actor Actor) {
+	m.serveWS(w, r, id, actor)
+}
+
+// ServeAgentWS is ServeWS for Agent API WebSocket clients. Authentication and
+// authorization (Bearer API key with the terminal_io permission) and the
+// Origin policy are enforced by the caller before this point. The terminal
+// protocol itself is identical to the browser protocol; the actor is the API
+// key, so audit entries are attributed to the key rather than the admin.
+func (m *Manager) ServeAgentWS(w http.ResponseWriter, r *http.Request, id string, actor Actor) {
+	m.serveWS(w, r, id, actor)
+}
+
+func (m *Manager) serveWS(w http.ResponseWriter, r *http.Request, id string, actor Actor) {
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		// Origin is enforced by (*httpapi.Server).WebSocketOriginAllowed
 		// before this point, because the deployment origin may come from
@@ -233,6 +254,15 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request, id string, act
 		return
 	}
 
+	if actor.APIKeyID != 0 {
+		view := sess.view()
+		m.recordAudit(actor, audit.ActionAgentTerminalAttached, id, map[string]any{
+			"host_id":   view.HostID,
+			"host_name": view.HostName,
+			"cols":      view.Cols,
+			"rows":      view.Rows,
+		})
+	}
 	go att.writeLoop()
 	go att.pingLoop()
 	m.serveAttached(sess, att)
@@ -245,6 +275,13 @@ func (m *Manager) serveAttached(sess *session, att *attachment) {
 		if att.closing.Load() == 0 {
 			att.queue.discard()
 			_ = att.ws.CloseNow()
+		}
+		if att.actor.APIKeyID != 0 {
+			m.recordAudit(att.actor, audit.ActionAgentTerminalDetached, sess.id, map[string]any{
+				"input_bytes": att.inputBytes.Load(),
+				"resizes":     att.resizes.Load(),
+				"duration_ms": time.Since(att.attachedAt).Milliseconds(),
+			})
 		}
 	}()
 
@@ -272,6 +309,7 @@ func (m *Manager) serveAttached(sess *session, att *attachment) {
 		switch typ {
 		case websocket.MessageBinary:
 			sess.writeInput(data)
+			att.inputBytes.Add(int64(len(data)))
 		case websocket.MessageText:
 			if !m.handleClientText(sess, att, data) {
 				// Protocol violation: tell the client, close with 1008 and
@@ -310,6 +348,7 @@ func (m *Manager) handleClientText(sess *session, att *attachment, data []byte) 
 			return true
 		}
 		sess.resize(msg.Cols, msg.Rows)
+		att.resizes.Add(1)
 		return true
 	case msgClose:
 		switch msg.Action {

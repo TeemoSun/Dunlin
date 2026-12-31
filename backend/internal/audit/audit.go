@@ -48,6 +48,19 @@ const (
 	ActionTerminalResumed   = "terminal.session.resumed"
 	ActionTerminalEnded     = "terminal.session.ended"
 	ActionTerminalDeleted   = "terminal.session.deleted"
+
+	ActionAPIKeyCreated = "api_key.created"
+	ActionAPIKeyUpdated = "api_key.updated"
+	ActionAPIKeyRevoked = "api_key.revoked"
+
+	// Agent API actions. Actions that reuse host.* / terminal.session.* keep
+	// their existing names and identify the API key in the actor and in
+	// details.api_key_id; the actions below are specific to Agent-only
+	// capabilities.
+	ActionAgentTerminalAttached = "agent.terminal.attached"
+	ActionAgentTerminalDetached = "agent.terminal.detached"
+	ActionAgentCommandExecuted  = "agent.command.executed"
+	ActionAgentCommandFailed    = "agent.command.failed"
 )
 
 // Outcomes.
@@ -98,6 +111,10 @@ type Filter struct {
 	BeforeID int64
 	Action   string
 	Outcome  string
+	// Since and Until bound created_at: Since is inclusive, Until is
+	// exclusive. Zero values mean "no bound".
+	Since time.Time
+	Until time.Time
 }
 
 // Service reads and writes the audit log.
@@ -180,6 +197,14 @@ func (s *Service) Query(ctx context.Context, f Filter) ([]Entry, error) {
 	if f.Outcome != "" {
 		where = append(where, "outcome = ?")
 		args = append(args, f.Outcome)
+	}
+	if !f.Since.IsZero() {
+		where = append(where, "created_at >= ?")
+		args = append(args, f.Since.Unix())
+	}
+	if !f.Until.IsZero() {
+		where = append(where, "created_at < ?")
+		args = append(args, f.Until.Unix())
 	}
 
 	query := `SELECT id, created_at, actor_user_id, actor_username, action, outcome,

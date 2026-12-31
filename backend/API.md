@@ -1,8 +1,9 @@
 # Dunlin 后端 API（当前实现）
 
-> 适用范围：BT1「后端基础与认证」+ BT2「主机、凭据与 SSH 连接」+ BT3「终端会话保活与 WebSocket」。当前暴露认证、
-> 会话、TOTP、审计查询、主机/分组/凭据/known_hosts、SSH 连接测试与快速连接、终端会话 REST 接口与终端 WebSocket、
-> 健康检查；SFTP、监控采集、API Key/Agent API 等尚未实现。实现与本文不一致时以实现为准并请提 issue/修正文档。
+> 适用范围：BT1「后端基础与认证」+ BT2「主机、凭据与 SSH 连接」+ BT3「终端会话保活与 WebSocket」+ BT6 Phase 1
+> 「API Key 管理与 Agent API（主机/会话/终端交互/一次性命令/审计读取）」。当前暴露认证、会话、TOTP、审计查询、
+> 主机/分组/凭据/known_hosts、SSH 连接测试与快速连接、终端会话 REST 接口与终端 WebSocket、API Key 管理与 Agent API、
+> 健康检查；SFTP、监控采集（Phase 2）尚未实现。实现与本文不一致时以实现为准并请提 issue/修正文档。
 >
 > 接口路径全部为 `/api/v1/...`，仅 `/healthz` 例外。基地址即部署访问源（如 `https://dunlin.example.com`）。
 > 子路径部署（`BASE_PATH`）不支持。
@@ -35,6 +36,8 @@
   `request_id` 相同。
 - **未知路径/方法**：返回 `404 {"error":{"code":"not_found",...}}`（包括已知路径上的错误方法；不返回 405）。
 - **CORS**：未启用。只接受同源浏览器请求；跨源请求会在 CSRF/Origin 中间件被拒绝。
+- **Agent API**：`/api/v1/agent/...` 使用 `Authorization: Bearer <api-key>`，不使用 Cookie/CSRF，也不接受带 `Origin` 的请求；
+  与 Web 管理 API 的鉴权互斥，详见 5E 节。
 
 ## 2. 认证、Cookie 与 CSRF
 
@@ -84,7 +87,8 @@
 - Cookie 鉴权的 WebSocket 握手必须带 `Origin`，且与部署源一致；缺失、`null` 或不匹配一律拒绝
   （实现位于 `internal/httpapi` 的 `(*Server).WebSocketOriginAllowed`，在 Upgrade 之前检查并返回 JSON `403 origin_not_allowed`）。
 - 握手是安全方法 `GET`，不使用 CSRF token；同源 `Origin` 校验用于防止跨站 WebSocket 劫持。
-- 不得用查询参数或 Cookie 传递除会话 Cookie 之外的凭据；后续非浏览器客户端改用 API Key 鉴权（另行设计）。
+- 不得用查询参数或 Cookie 传递除会话 Cookie 之外的凭据；非浏览器客户端（脚本/Agent）改用 API Key 的 Bearer 鉴权，
+  见 5E 节（Agent 终端 WebSocket 不接受 Cookie，且拒绝带 `Origin` 的握手）。
 - 反向代理需转发 `Upgrade`/`Connection` 并关闭缓冲（见 README 的 Nginx 示例）。
 
 ## 3. 错误码一览
@@ -126,6 +130,15 @@
 | 502 | `connection_failed` | 创建终端会话时 TCP/代理/跳板机/握手失败、超时或无法启动 shell |
 | 502 | `credential_unreadable` / `private_key_invalid` / `private_key_passphrase_required` | 创建终端会话时已存凭据无法解密或私钥异常 |
 | 503 | `server_shutting_down` | 服务正在优雅退出：拒绝创建终端会话与 WebSocket 握手 |
+| 401 | `invalid_api_key` | Agent API：缺少/格式错误/未知/已吊销的 Bearer API Key（响应带 `WWW-Authenticate: Bearer`） |
+| 403 | `permission_denied` | Agent API：Key 有效但缺少该端点所需权限；响应 `error.required_permissions` 列出缺失权限 |
+| 403 | `cookie_not_allowed` | 用管理会话 Cookie（或 Cookie+Bearer 同时）调用 Agent API |
+| 403 | `origin_not_allowed` | Agent API 请求带 `Origin`（浏览器发起）被拒绝 |
+| 409 | `api_key_name_taken` | 活动 API Key 名称已存在 |
+| 409 | `api_key_revoked` | 尝试修改已吊销的 API Key |
+| 409 | `api_key_limit_reached` | 活动 API Key 达到上限（默认 50） |
+| 502 | `command_failed` | Agent 一次性命令无法在主机上启动/等待（非连接层错误） |
+| 408 | `command_canceled` | Agent 一次性命令因请求取消而中止（客户端断开） |
 | 500 | `internal_error` | 未预期内部错误（不泄露细节；查日志 `request_id`） |
 
 ## 4. 限速与锁定语义
@@ -346,7 +359,8 @@
   - `limit`：1–200，默认 50；
   - `before`：正整数，只返回 `id < before` 的条目（翻页游标）；
   - `action`：精确匹配，如 `auth.login`（最长 128 字符）；
-  - `outcome`：`success` 或 `failure`。
+  - `outcome`：`success` 或 `failure`；
+  - `since` / `until`：RFC 3339 时间戳（如 `2026-03-01T12:00:00Z`）；`since` 含、`until` 不含；`since` 必须早于 `until`。
 - 200：
 
   ```json
@@ -377,7 +391,7 @@
     `before=<next_before>` 请求，直到返回空数组。
   - `actor_user_id` 可为 `null`（例如用户名不存在的失败登录）；失败登录的 `actor_username` 是尝试使用的用户名。
   - `details` 为对象；不同动作的字段见第 6 节。**审计详情不包含任何密码、TOTP secret、恢复码、会话令牌或 CSRF token。**
-- 错误：400 `validation_error`（limit/before/outcome 非法，action 过长）；401 `unauthenticated`。
+- 错误：400 `validation_error`（limit/before/outcome/since/until 非法，action 过长）；401 `unauthenticated`。
 
 ## 5A. 主机、凭据与 SSH 接口（BT2）
 
@@ -913,6 +927,236 @@
   （与连接测试相同的稳定结果码）。
 - 同一会话仅一个接入；新接入接管旧接入时旧连接收到 `4001`，不会出现两个浏览器同时观看（B10）。
 
+## 5E. Agent API 与 API Keys（BT6 Phase 1）
+
+Agent API 供脚本与智能体调用。它与 Web 管理 API 是**两套互不通用**的鉴权面：
+
+| | Web 管理 API（`/api/v1/hosts`、`/api/v1/api-keys` 等） | Agent API（`/api/v1/agent/...`） |
+| --- | --- | --- |
+| 鉴权 | 登录会话 Cookie（HttpOnly） | 仅 `Authorization: Bearer <api-key>` |
+| CSRF | 不安全方法需要 `X-CSRF-Token` + 同源 | 不使用 CSRF；**拒绝任何带 `Origin` 的请求**（浏览器发起） |
+| 身份 | 管理员（`actor_user_id=1`） | API Key（`actor_user_id=null`、`actor_username="api_key:<name>"`） |
+
+- 用 Cookie 调 Agent API → `403 cookie_not_allowed`（即使同时带有效 Bearer 也拒绝，避免身份混淆）。
+- 用 Bearer 调管理 API → `401 unauthenticated`（管理 API 只看会话 Cookie）。
+- Agent API 不接受 Cookie/CSRF 或查询参数里的密钥；API Key 不落 Cookie、不出现在 URL。
+- 因为 API Key 不在浏览器自动附带，Agent API 不做 CSRF/同源；但**任何带 `Origin` 头的请求一律拒绝**（`403 origin_not_allowed`），
+  包括 WebSocket 握手——浏览器侧的跨站 WebSocket 劫持需要浏览器自动附带的凭据（Cookie），Bearer 不满足该条件；拒绝 Origin 是额外的
+  纵深防御。脚本/Agent 发请求时不要带 `Origin`（不要伪造浏览器请求头）。
+
+### 5E.1 API Key 管理（Web 管理 API，Cookie + CSRF）
+
+实体字段（`GET /api/v1/api-keys`、`GET /api/v1/api-keys/{id}`、创建/更新/吊销响应中的 `api_key`）：
+
+```json
+{
+  "id": 1,
+  "name": "agent-runner",
+  "prefix": "dunlin_AbCdEfGh",
+  "last4": "xYz9",
+  "permissions": {
+    "hosts": true, "sessions": true, "terminal_io": true, "commands": true,
+    "sftp": false, "metrics": false, "audit": false
+  },
+  "created_at": "2026-03-01T12:00:00Z",
+  "last_used_at": "2026-03-01T12:05:00Z",
+  "revoked_at": null,
+  "revoked": false
+}
+```
+
+- 完整密钥只在**创建响应**的 `key` 字段返回一次（形如 `dunlin_<43 位 base64url>`，总长 50，256 bit 随机熵）；之后任何接口都
+  不再返回。列表/详情/审计/日志只有 `prefix`（`dunlin_` + 前 8 位）与 `last4`。
+- 数据库只存完整密钥的 SHA-256 十六进制摘要；查找时先按 `prefix` 取候选，再对哈希做常量时间比较。密钥不加密存储（不需要还原）。
+
+| 方法/路径 | 说明 |
+| --- | --- |
+| `GET /api/v1/api-keys` | 列出全部 Key（含已吊销，最新在前）：`{"api_keys":[ ... ]}` |
+| `POST /api/v1/api-keys` | 创建。请求 `{"name":"...","permissions":{...}}`。201：`{"api_key":{...},"key":"dunlin_..."}`（`key` 仅此一次） |
+| `GET /api/v1/api-keys/{id}` | 单个 Key 元数据 |
+| `PUT /api/v1/api-keys/{id}` | 整份更新名称与权限（`{"name","permissions"}`）；已吊销的 Key 返回 `409 api_key_revoked` |
+| `POST /api/v1/api-keys/{id}/revoke` | 吊销（幂等；重复吊销不再写审计）。响应为更新后的 Key 元数据 |
+
+校验与限制：
+
+- `name`：1–64 个字符（去首尾空白后），不得含控制字符；**活动 Key 名称唯一**（`409 api_key_name_taken`）；已吊销 Key 释放名称。
+- `permissions`：必填对象，键只能是 `hosts` / `sessions` / `terminal_io` / `commands` / `sftp` / `metrics` / `audit`；未知键
+  `400 validation_error`；至少一项为 `true`；`false` 值可省略。
+- 活动 Key 数量上限默认 **50**（`409 api_key_limit_reached`）；已吊销不计。上限是代码常量（非环境变量）。
+- 请求体规则沿用通用约定（JSON-only、1 MiB、未知字段拒绝、`400 invalid_request`）。
+- 名称/权限修改立即生效（对后续请求），`last_used_at` 最多每 60 秒写库一次（内存节流，避免每请求写库）。
+- 吊销立即生效：被吊销 Key 的后续请求返回 `401 invalid_api_key`；吊销不可撤销（需要新 Key）。
+
+### 5E.2 权限模型（7 项）
+
+| 权限（snake_case） | 能力 |
+| --- | --- |
+| `hosts` | 主机 CRUD/读取、凭据写入/清除、代理密码写入/清除、连接测试、主机分组、known_hosts 读取/确认/删除 |
+| `sessions` | 终端会话列表/创建/获取/重命名/挂起/恢复/结束/清理已结束记录 |
+| `terminal_io` | 终端交互：WebSocket 接入（读取回放/快照/实时输出、发送输入、resize、ping/pong） |
+| `commands` | 一次性命令执行（`POST /api/v1/agent/commands`） |
+| `sftp` | SFTP 文件操作（**Phase 2 接入**；当前没有对应端点，Key 可配置但暂无可调用入口） |
+| `metrics` | 读取监控历史（**Phase 2 接入**；同上） |
+| `audit` | 读取审计日志（`GET /api/v1/agent/audit-logs`） |
+
+**`sessions` 与 `terminal_io` 的边界**：
+
+- 会话管理（列表/创建/查看/重命名/挂起/恢复/结束/删除）只需 `sessions`。
+- 终端交互（接入 WebSocket，读输出/快照、输入、resize）只需 `terminal_io` **且** 需要 `sessions`：接入一个会话会把它从
+  挂起恢复为运行中并标记 attached，这是会话管理动作，因此 **Agent 终端 WebSocket 端点同时要求 `sessions` 与 `terminal_io`**。
+  缺 `sessions` → 403 列出 `["sessions"]`；缺 `terminal_io` → 403 列出 `["terminal_io"]`；两者都缺 → 列出两项。
+- 一个只有 `sessions` 的 Key 可以创建/结束/挂起/恢复会话，但不能 attach（不能读输出或输入）。只有 `terminal_io` 的 Key 不能列出、
+  创建或接入任何会话（当前没有脱离 `sessions` 的终端交互入口）。这是有意为之：不允许“看不到会话列表却能盲接会话 id”。
+
+权限矩阵（Agent 端点 × 权限；✔ = 需要该权限）：
+
+| 端点 | `hosts` | `sessions` | `terminal_io` | `commands` | `audit` |
+| --- | :-: | :-: | :-: | :-: | :-: |
+| `GET/POST /agent/hosts`、`GET/PUT/DELETE /agent/hosts/{id}`、`POST /agent/hosts/{id}/test` | ✔ | | | | |
+| `PUT/DELETE /agent/hosts/{id}/credential`、`PUT/DELETE /agent/hosts/{id}/proxy-credential` | ✔ | | | | |
+| `GET/POST /agent/host-groups`、`PUT/DELETE /agent/host-groups/{id}` | ✔ | | | | |
+| `GET /agent/known-hosts`、`POST /agent/known-hosts/trust`、`DELETE /agent/known-hosts/{id}` | ✔ | | | | |
+| `GET/POST /agent/terminal/sessions`、`GET/PUT/DELETE /agent/terminal/sessions/{id}`、`POST .../suspend|resume|end` | | ✔ | | | |
+| `GET /agent/terminal/sessions/{id}/ws` | | ✔ | ✔ | | |
+| `POST /agent/commands` | | | | ✔ | |
+| `GET /agent/audit-logs` | | | | | ✔ |
+
+（`sftp` 与 `metrics` 在 Phase 2 接入对应端点；Phase 1 没有需要它们的端点，配置它们是合法的但不会放行任何 Phase 1 端点。）
+
+### 5E.3 Agent API 通用约定
+
+- 路径前缀 `/api/v1/agent/`；请求/响应 JSON 与错误格式沿用第 1 节（`{"error":{"code":...,"message":...}}`，`X-Request-ID`、
+  安全响应头、`Cache-Control: no-store` 等照常返回）。
+- 鉴权失败：无 `Authorization`、非 Bearer、格式错误、未知或已吊销 Key → `401 invalid_api_key`，响应带
+  `WWW-Authenticate: Bearer realm="dunlin-agent-api"`。
+- 权限不足 → `403`：
+  ```json
+  {"error":{"code":"permission_denied","message":"The API key does not have the required permission: terminal_io.","required_permissions":["terminal_io"]}}
+  ```
+- 权限检查先于任何业务处理/请求体解析；`401`（Key 无效）先于 `403`。
+- 未知路径/错误方法 → `404 not_found`（与全站一致）；未知 Agent 子路径（如 `/agent/sftp/...`、`/agent/metrics/...`）
+  在 Phase 1 同样返回 `404`。
+
+### 5E.4 主机（权限 `hosts`）
+
+语义、字段、凭据与错误码与 5A 节完全相同（同一 `hosts` 服务层，因此也共享唯一性、跳板机链/环、跳板机与代理互斥、
+凭据校验、主机密钥流程与 `PUT` 整份替换）。路径只是在 `/agent` 下：
+
+- `GET /api/v1/agent/hosts` → `{"hosts":[...]}`（`HostView` 同 5A.1；凭据永远只有存在性布尔值）
+- `POST /api/v1/agent/hosts` → 201 `HostView`
+- `GET /api/v1/agent/hosts/{id}` → `HostView`
+- `PUT /api/v1/agent/hosts/{id}` → 200 `HostView`（整份替换；不触碰已存凭据）
+- `DELETE /api/v1/agent/hosts/{id}` → 204（被跳板机引用时 `409 host_in_use`）
+- `PUT /api/v1/agent/hosts/{id}/credential`（`{"auth_type","password","private_key","passphrase"}`，只写接口）→ 200 `HostView`
+  （只有 `credential.password/private_key/passphrase` 布尔值；响应从不回显凭据）
+- `DELETE /api/v1/agent/hosts/{id}/credential` → 200 `HostView`
+- `PUT /api/v1/agent/hosts/{id}/proxy-credential`（`{"password"}`）→ 200 `HostView`；`DELETE .../proxy-credential` → 200 `HostView`
+- `POST /api/v1/agent/hosts/{id}/test` → 200 `TestResult`（同 5A.6：HTTP 200 + `ok`；首次未信任返回
+  `code=host_key_unverified` + `host_key` + `pending_token`；指纹变化 `code=host_key_mismatch`）
+- 主机分组：`GET/POST /api/v1/agent/host-groups`、`PUT/DELETE /api/v1/agent/host-groups/{id}`（语义同 5A.3）
+- known_hosts：`GET /api/v1/agent/known-hosts`、`POST /api/v1/agent/known-hosts/trust`（`{"token"}`）、`DELETE /api/v1/agent/known-hosts/{id}`
+
+**凭据写入流程与错误码**（与 5A 一致）：`POST /hosts` 不带凭据 → `PUT .../credential` 写入 → `POST .../test` 首次返回
+`host_key_unverified` + `pending_token` → `POST /agent/known-hosts/trust` → 再次 `test`。凭据校验失败 `400 validation_error`；
+主机字段校验 `400 validation_error`；主机/分组不存在 `404 not_found`；重名分组 `409 group_name_taken`。详情与全部字段含义见 5A。
+
+### 5E.5 终端会话（权限 `sessions`）
+
+与 5B.3 的会话 REST 接口一一对应，语义/校验/错误映射相同（复用同一个 `terminal.Manager`）：
+
+- `GET /api/v1/agent/terminal/sessions`（可选 `?state=running|suspended|ended`）→ `{"sessions":[...]}`（`SessionView` 同 5B.2）
+- `POST /api/v1/agent/terminal/sessions`（`{"host_id","title","cols","rows"}`）→ 201 `SessionView`。只能使用已保存主机；
+  首次未信任/指纹变化的主机返回 `409 host_key_unverified` / `409 host_key_mismatch`（同 5B，不返回 pending token）
+- `GET /api/v1/agent/terminal/sessions/{id}` → `SessionView`
+- `PUT /api/v1/agent/terminal/sessions/{id}`（`{"title"}`）→ 200 `SessionView`
+- `POST /api/v1/agent/terminal/sessions/{id}/suspend` → 200 `SessionView`（已结束 → `409 session_ended`）
+- `POST /api/v1/agent/terminal/sessions/{id}/resume` → 200 `SessionView`
+- `POST /api/v1/agent/terminal/sessions/{id}/end` → 200 `SessionView`（幂等）
+- `DELETE /api/v1/agent/terminal/sessions/{id}` → 204（只能删除已结束记录，否则 `409 session_active`）
+
+### 5E.6 终端交互（WebSocket，权限 `sessions` + `terminal_io`）
+
+`GET /api/v1/agent/terminal/sessions/{id}/ws`（WebSocket Upgrade，`Authorization: Bearer <api-key>`）
+
+- **复用 5B.4 完全相同的 WebSocket 协议**（文本事件 `hello`/`ping`/`pong`/`resize`/`close`/`state`/`ended`/`title`/`error`；
+  二进制帧 `[tag][payload]`：`1=replay`、`2=snapshot`、`3=output`；客户端二进制帧为原始输入；关闭码 `4000–4004`）。
+  不丢不重的语义同样复用现有 `hello` + 回放 + VT 快照 + 实时输出 的同一临界区生成顺序。
+- 鉴权：只认 Bearer，不认 Cookie；握手前已检查 `sessions` + `terminal_io`。**必须不带 `Origin`**（带 Origin → 403 JSON，
+  即使 Key 有效）；不要求也不需要 CSRF token。
+- 失败响应（握手前，JSON，非 101）：401 `invalid_api_key`、403 `permission_denied`（带 `required_permissions`）、
+  403 `origin_not_allowed`、403 `cookie_not_allowed`、400 `invalid_request`（非 Upgrade 请求）、404 `not_found`、
+  409 `session_ended`、409 `server_shutting_down`、503 `server_shutting_down`。
+- 心跳/背压/单接入语义同浏览器协议：只允许一个接入，新接入接管旧接入（旧连接 `4001`）；Agent 断开后会话自动挂起（除非
+  它通过 REST 显式挂起/结束），之后可再次接入。Agent 应响应服务器 JSON `ping`（发 `pong` 即可；也可靠 `resize`/其他消息保活），
+  否则超过心跳超时被断开（`4002`）并挂起。
+- 每次 Agent 接入写 `agent.terminal.attached`，断开写 `agent.terminal.detached`（`details` 含 `input_bytes`、`resizes`、
+  `duration_ms` 与 `api_key_id`）；不记录输入/输出内容。
+- 脚本/Agent 使用示例见第 7 节。客户端库需支持自定义 `Authorization` 头的 WebSocket（例如 Go 的 `coder/websocket`、
+  浏览器外的若干库；浏览器 WebSocket API 无法设置请求头，因此浏览器端不支持用 API Key 连 Agent WS——这是设计意图）。
+
+### 5E.7 一次性命令（权限 `commands`）
+
+`POST /api/v1/agent/commands`
+
+请求：
+
+```json
+{"host_id": 1, "command": "systemctl is-active nginx", "timeout_ms": 30000, "max_output_bytes": 1048576}
+```
+
+- `command`（必填）：原样发送给远端 SSH 服务器的命令字符串，长度 ≤ 32 KiB。**Dunlin 不在本地 shell 执行，也不解析/改写引号；
+  远端 shell 所需的引号转义由调用方负责**，Dunlin 不做拼接。
+- `timeout_ms`（可选）：1–300000，默认 30000（30 秒）。
+- `max_output_bytes`（可选）：1–4194304，默认 1048576（1 MiB），**分别**限制 stdout 与 stderr。
+
+响应（HTTP 200，命令已启动）：
+
+```json
+{
+  "host_id": 1,
+  "host_name": "NAS",
+  "stdout": "active\n",
+  "stderr": "",
+  "exit_code": 0,
+  "timed_out": false,
+  "truncated": false,
+  "stdout_truncated": false,
+  "stderr_truncated": false,
+  "stdout_bytes": 7,
+  "stderr_bytes": 0,
+  "duration_ms": 42
+}
+```
+
+- **非零退出码是正常结果**（HTTP 200，`exit_code` 为远端退出码）；`exit_code` 在超时、或远端未发送退出状态时为 `null`。
+- 超时：`timed_out=true`、`exit_code=null`，返回超时前捕获的输出（HTTP 200）；SSH 会话与连接已被关闭释放。
+- 截断：`truncated=true`，`stdout_truncated`/`stderr_truncated` 标明哪路被截断；`stdout_bytes`/`stderr_bytes` 是远端产生的
+  总字节数（可能大于返回文本长度）。
+- 不分配 PTY，因此 stdout/stderr 分离；需要 TTY 或交互输入的命令请改用终端会话。命令不经过本地 shell。
+- **连接/认证/主机密钥错误**沿用统一连接层结果码与既有 HTTP 映射：`404 not_found`（主机不存在）、`409 host_key_unverified`、
+  `409 host_key_mismatch`、`409 credential_missing`、`502 auth_failed`、`502 connection_failed`、`502 credential_unreadable`/
+  `private_key_invalid`/`private_key_passphrase_required`。无法在主机上打开/启动命令或等待中断 → `502 command_failed`；
+  请求被取消 → `408 command_canceled`。
+- 校验错误：`400 validation_error`（host_id/command/timeout/max_output_bytes）；未知字段 `400 invalid_request`。
+- 审计：`agent.command.executed`（成功/非零/超时均记，`details` 含不同主机、退出码、耗时、是否超时/截断、字节数；**不记命令
+  文本与输出**）与 `agent.command.failed`（连接层失败/取消，含 `reason`）。命令文本、stdout/stderr、凭据均不写审计/日志。
+- 连接路径复用 `hosts.DialHost`：凭据解密、出站代理、跳板机链与逐跳 known_hosts 校验一致生效；不另写拨号逻辑。
+
+### 5E.8 读取审计日志（权限 `audit`）
+
+`GET /api/v1/agent/audit-logs` — 查询参数、响应与错误同 5.14（`limit` 1–200、`before`、`action`、`outcome`、`since`/`until`）。
+条目字段与脱敏规则沿用第 6 节；Agent 操作产生的条目的 actor 为 `api_key:<name>`、`actor_user_id=null`、`details.api_key_id`。
+不返回任何凭据、密钥或会话令牌。
+
+### 5E.9 安全要点
+
+- 完整 API Key 只在创建响应出现一次；数据库只存 SHA-256；日志只记录请求方法/路径/状态/耗时，不含 `Authorization` 头/请求体；
+  审计/错误响应不回显 Key。测试覆盖“Key 不进入日志、数据库、审计、响应”。
+- 哈希比较使用 `crypto/subtle` 常量时间比较；前缀只是索引，不是认证依据。
+- `last_used_at` 最多每 60 秒写库一次（内存节流），不因每次请求写库。
+- Agent API 与 Web 管理 API 鉴权互斥（Cookie vs Bearer），不能互相越权；Agent API 拒绝带 `Origin` 的请求。
+- 不实现（未批准，不在 Phase 1）：多用户/ACL、Key 过期/轮换、Rate limit、IP 白名单、Key 作用域到具体主机。
+
 ## 6. 审计动作与字段
 
 | `action` | 何时记录 | `outcome` | `details` 可能字段 | 目标 |
@@ -943,6 +1187,18 @@
 | `terminal.session.resumed` | 终端会话恢复（状态发生变化时） | `success` | `reason`: `attach` \| `manual` | `terminal_session` + 会话 id |
 | `terminal.session.ended` | 终端会话结束（SSH shell 关闭或连接丢失） | `success` | `reason`: `user_requested` \| `shell_exited` \| `connection_lost` \| `server_shutdown` \| `server_restart` | `terminal_session` + 会话 id |
 | `terminal.session.deleted` | 删除已结束的终端会话记录（手动清理） | `success` | `title`、`host_name`、`state` | `terminal_session` + 会话 id |
+| `api_key.created` | 通过管理 API 创建 API Key | `success` | `name`、`prefix`、`last4`、`permissions`（7 项权限名数组）；**不含完整密钥或其哈希** | `api_key` + Key id |
+| `api_key.updated` | 修改 Key 名称/权限（`PUT /api-keys/{id}`） | `success` | `name`、`permissions`；改名为 `previous_name` | `api_key` + Key id |
+| `api_key.revoked` | 吊销 Key（`POST /api-keys/{id}/revoke`） | `success` | `name`、`prefix` | `api_key` + Key id |
+| `agent.terminal.attached` | Agent 通过 Bearer WebSocket 接入终端会话 | `success` | `api_key_id`、`host_id`、`host_name`、`cols`、`rows` | `terminal_session` + 会话 id |
+| `agent.terminal.detached` | Agent WebSocket 接入结束 | `success` | `api_key_id`、`input_bytes`、`resizes`、`duration_ms` | `terminal_session` + 会话 id |
+| `agent.command.executed` | Agent 一次性命令已执行（含非零退出/超时） | `success` | `api_key_id`、`host_name`、`exit_code`（超时为 `null`）、`duration_ms`、`timed_out`、`truncated`、`stdout_bytes`、`stderr_bytes`；**不含命令文本与输出** | `host` + 主机 id |
+| `agent.command.failed` | Agent 一次性命令未能执行（连接/主机密钥/认证/取消等） | `failure` | `api_key_id`、`host_name`、`reason`（连接层结果码如 `host_key_unverified`、`auth_failed`） | `host` + 主机 id |
+
+**Agent API 审计的 actor**：Agent 发起的写操作（主机 CRUD/凭据/分组/known_hosts、终端会话生命周期、命令、WS 接入/断开）复用各自已有的
+`host.*` / `host_group.*` / `known_host.*` / `terminal.session.*` 动作名，但 actor 不是管理员：`actor_user_id` 为 `null`、
+`actor_username` 为 `api_key:<Key 名称>`，并在 `details` 中带 `api_key_id`。完整 API Key 永不进入审计、日志或错误响应。
+读操作中仅终端 WebSocket 接入/断开与命令执行写审计；纯读取（主机/会话列表、审计查询、Agent 的 WS 之外的读取）不写审计，避免刷屏。
 
 补充：
 
@@ -1033,11 +1289,59 @@ curl -s -b "$JAR" -X POST -H "X-CSRF-Token: $CSRF" "$BASE/api/v1/hosts/$HOST/tes
 > 如果第 10/12 步返回 `ok:false, code:"host_key_mismatch"`：说明服务器密钥变化，连接被拒绝；请先确认变更是否合法，
 > 再通过 `DELETE /api/v1/known-hosts/{id}` 移除旧记录并重新测试、重新确认。`trust` 不会覆盖已固定指纹。
 
+### Agent API 与 API Key 流程（BT6 Phase 1）
+
+```bash
+# 13) 在 Web 端创建一个只读审计 Key（完整 key 只在此时返回一次）
+KEY=$(curl -s -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -d '{"name":"audit-reader","permissions":{"audit":true}}' \
+  "$BASE/api/v1/api-keys" | jq -r .key)
+
+# 14) 用 Bearer 查询审计（不带 Origin、不带 Cookie）
+curl -s -H "Authorization: Bearer $KEY" "$BASE/api/v1/agent/audit-logs?limit=20"
+
+# 15) 给具备 hosts 权限的 Key：通过 Agent API 创建主机并写入凭据
+AGENT_KEY=$(curl -s -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -d '{"name":"agent-runner","permissions":{"hosts":true,"sessions":true,"terminal_io":true,"commands":true}}' \
+  "$BASE/api/v1/api-keys" | jq -r .key)
+curl -s -H "Authorization: Bearer $AGENT_KEY" -H 'Content-Type: application/json' \
+  -d '{"name":"NAS","address":"192.168.1.10","port":22,"username":"admin"}' \
+  "$BASE/api/v1/agent/hosts"
+curl -s -X PUT -H "Authorization: Bearer $AGENT_KEY" -H 'Content-Type: application/json' \
+  -d '{"password":"replace-with-the-ssh-password"}' \
+  "$BASE/api/v1/agent/hosts/$HOST/credential"
+curl -s -X POST -H "Authorization: Bearer $AGENT_KEY" "$BASE/api/v1/agent/hosts/$HOST/test" | jq .code
+# 首次 host_key_unverified → 用 pending_token 确认
+curl -s -H "Authorization: Bearer $AGENT_KEY" -H 'Content-Type: application/json' \
+  -d '{"token":"<pending_token>"}' "$BASE/api/v1/agent/known-hosts/trust"
+
+# 16) 一次性命令
+curl -s -H "Authorization: Bearer $AGENT_KEY" -H 'Content-Type: application/json' \
+  -d '{"host_id":1,"command":"uptime","timeout_ms":10000}' \
+  "$BASE/api/v1/agent/commands"
+
+# 17) 创建终端会话并（用支持自定义请求头的 WS 客户端）接入；
+#     注意 Agent WS 同时需要 sessions + terminal_io，且不要发送 Origin 头。
+curl -s -H "Authorization: Bearer $AGENT_KEY" -H 'Content-Type: application/json' \
+  -d '{"host_id":1,"title":"agent-shell","cols":100,"rows":30}' \
+  "$BASE/api/v1/agent/terminal/sessions"
+# WebSocket URL（脚本/库）：
+#   ws://$BASE/api/v1/agent/terminal/sessions/<id>/ws
+#   Header: Authorization: Bearer $AGENT_KEY
+
+# 18) 吊销 Key；之后任何请求返回 401 invalid_api_key
+curl -s -b "$JAR" -H "X-CSRF-Token: $CSRF" -X POST "$BASE/api/v1/api-keys/2/revoke"
+
+# 19) 错误示例：权限不足（403，带 required_permissions）；Cookie 调 Agent API（403 cookie_not_allowed）
+curl -s -H "Authorization: Bearer $KEY" "$BASE/api/v1/agent/hosts"
+```
+
 ## 8. 尚未实现的接口（规划中，勿依赖）
 
-- SFTP 文件接口、主机监控采集与查询（SSH 统一连接层 `hosts.DialHost`/`DialQuick` 已就绪，后续复用）；
+- SFTP 文件接口、主机监控采集与查询（SSH 统一连接层 `hosts.DialHost`/`DialQuick` 已就绪，后续复用）；Agent API 的
+  `sftp`/`metrics` 权限与端点在 **Phase 2** 接入（当前只有权限位，没有对应端点）；
 - 终端快速连接（不保存主机的终端会话；A15 的终端形态）：当前创建终端会话只接受已保存主机的 `host_id`；
-- API Key 管理与 Agent API（`Authorization` 头等尚未定义）；
+- API Key 过期/轮换、Rate limit、按主机限定作用域（未批准，不在 Phase 1）；
 - 审计导出/保留清理、日志轮转；
 - 后台定时主机状态探测（当前仅按需 `POST /hosts/{id}/test`）；快速连接不接受的终端设置；
 - 版本信息、Prometheus 指标、CLI 等（需求中明确不做或属于后续阶段）。

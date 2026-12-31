@@ -27,8 +27,10 @@ func TestMigrateAppliesAndIsIdempotent(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migrations); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migrations != 3 {
-		t.Errorf("schema_migrations count = %d, want 3", migrations)
+	// 0001 initial, 0002 hosts, 0003 terminal sessions, 0005 API keys
+	// (0004 is reserved for monitoring).
+	if migrations != 4 {
+		t.Errorf("schema_migrations count = %d, want 4", migrations)
 	}
 	var appliedAt int64
 	if err := db.QueryRowContext(ctx, `SELECT applied_at FROM schema_migrations WHERE version = 1`).Scan(&appliedAt); err != nil {
@@ -38,7 +40,7 @@ func TestMigrateAppliesAndIsIdempotent(t *testing.T) {
 		t.Errorf("applied_at = %d, want %d", appliedAt, now.Unix())
 	}
 
-	for _, table := range []string{"users", "sessions", "mfa_challenges", "recovery_codes", "audit_logs", "hosts", "host_groups", "known_hosts", "terminal_sessions"} {
+	for _, table := range []string{"users", "sessions", "mfa_challenges", "recovery_codes", "audit_logs", "hosts", "host_groups", "known_hosts", "terminal_sessions", "api_keys"} {
 		var n int
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table).Scan(&n); err != nil {
 			t.Errorf("table %s not queryable: %v", table, err)

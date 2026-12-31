@@ -363,7 +363,7 @@ func (s *session) terminate(reason string, actor Actor) {
 	}
 	s.closed = true
 	s.endReason = reason
-	if actor.UserID != 0 || actor.Username != "" {
+	if actor.UserID != 0 || actor.Username != "" || actor.APIKeyID != 0 {
 		s.endActor = actor
 	}
 	att := s.attached
@@ -532,8 +532,16 @@ func (s *session) persistState(state, endReason string, attachedAt, endedAt *tim
 }
 
 func (s *session) audit(actor Actor, action string, details map[string]any) {
+	actorID, actorUsername := actor.auditIdentity()
+	if actor.APIKeyID != 0 {
+		if details == nil {
+			details = map[string]any{}
+		}
+		details["api_key_id"] = actor.APIKeyID
+	}
 	ev := audit.Event{
-		ActorUsername: actor.Username,
+		ActorUserID:   actorID,
+		ActorUsername: actorUsername,
 		Action:        action,
 		Outcome:       audit.OutcomeSuccess,
 		IP:            actor.IP,
@@ -542,10 +550,6 @@ func (s *session) audit(actor Actor, action string, details map[string]any) {
 		TargetID:      s.id,
 		Details:       details,
 		RequestID:     actor.RequestID,
-	}
-	if actor.UserID != 0 {
-		id := actor.UserID
-		ev.ActorUserID = &id
 	}
 	if err := s.m.audit.Record(context.Background(), ev); err != nil {
 		s.m.logger.Error("audit write failed", "action", action, "error", err)

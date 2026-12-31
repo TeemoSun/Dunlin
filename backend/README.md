@@ -1,15 +1,18 @@
 # Dunlin 后端
 
 Dunlin 的 Go 后端：自托管、单管理员的 Web 终端服务端。本目录当前完成 **BT1（后端基础与认证）**、
-**BT2（主机、凭据与 SSH 连接）** 与 **BT3（终端会话保活与 WebSocket）**：SQLite 持久化与迁移、环境变量配置、
+**BT2（主机、凭据与 SSH 连接）**、**BT3（终端会话保活与 WebSocket）** 与 **BT6 Phase 1（API Key 管理与 Agent API：
+主机/会话/终端交互/一次性命令/审计读取）**：SQLite 持久化与迁移、环境变量配置、
 HTTP 安全基线、单管理员账号与安全、TOTP + 恢复码、登录限流/临时锁定、活跃会话管理、审计日志；主机/分组/排序/
 颜色/图标/备注、每主机默认终端设置、AES-256-GCM 加密且只写不读回的凭据、known_hosts 首次确认与变更拒绝、
 在线状态/延迟探测；支持密码、私钥（含口令）、跳板机/ProxyJump、SOCKS5/HTTP 出站的统一 SSH 连接服务层；
 以及服务端持有的 SSH 终端会话（断开自动挂起、重连自动接回、手动挂起/恢复、回放 + VT 快照恢复画面、
-应用层心跳与 SSH keepalive、终端 resize、大输出背压、会话列表/重命名/结束/清理、优雅退出处理）与终端 WebSocket 协议。
+应用层心跳与 SSH keepalive、终端 resize、大输出背压、会话列表/重命名/结束/清理、优雅退出处理）与终端 WebSocket 协议；
+以及每个 Key 独立 7 项权限的 API Key 管理（完整密钥只在创建时显示一次、库中仅存 SHA-256、可吊销）与 Agent API
+（`Authorization: Bearer` 鉴权，含主机 CRUD/凭据、会话管理、终端交互 WebSocket、一次性命令、审计读取）。
 
-> 当前阶段尚未包含：前端静态资源嵌入、SFTP 接口、监控采集、API Key 与 Agent API、Docker/GHCR。
-> 接口与 WebSocket 协议清单见 [API.md](./API.md)（终端协议在 5B 节），未实现项见本文末尾。
+> 当前阶段尚未包含：前端静态资源嵌入、SFTP 接口、监控采集（Agent API 的 `sftp`/`metrics` 权限与端点在 Phase 2 接入）、
+> Docker/GHCR。接口与 WebSocket 协议清单见 [API.md](./API.md)（终端协议在 5B 节，Agent API 在 5E 节），未实现项见本文末尾。
 
 ## 目录结构
 
@@ -17,19 +20,21 @@ HTTP 安全基线、单管理员账号与安全、TOTP + 恢复码、登录限�
 backend/
 ├── cmd/dunlin/                 # 进程入口：加载配置、启动 HTTP、信号与优雅退出
 ├── internal/
+│   ├── apikeys/                # API Key：生成/哈希/权限模型/存储/管理服务/Bearer 认证/审计埋点
 │   ├── app/                    # 组装 DB、服务与 HTTP handler；集成测试
-│   ├── audit/                  # 审计表写入服务与查询
+│   ├── audit/                  # 审计表写入服务与查询（含 since/until 时间范围）
 │   ├── auth/                   # 账号/登录/TOTP/恢复码/会话/限流/审计埋点
+│   ├── commands/               # 一次性命令执行：SSH exec、超时/取消、输出上限与审计
 │   ├── config/                 # DUNLIN_* 环境变量解析与校验
 │   ├── database/               # SQLite 打开、连接参数、迁移执行
 │   │   └── migrations/*.sql    # 只增不改的 schema 迁移
 │   ├── hostkey/                # 主机密钥信息、host:port 规范化、pending token 签名/校验
 │   ├── hosts/                  # 主机/分组/凭据/known_hosts 业务服务、校验、测试与审计
 │   ├── hoststore/              # hosts/host_groups/known_hosts 数据访问
-│   ├── httpapi/                # 路由、中间件、handler、JSON 响应
+│   ├── httpapi/                # 路由、中间件、handler、JSON 响应（含 API Key 管理 API 与 Agent API/Bearer 中间件）
 │   ├── secretbox/              # AES-256-GCM 加密封装（TOTP secret、主机凭据）
 │   ├── sshconn/                # 统一 SSH 连接层：代理/跳板机/认证/主机密钥校验
-│   ├── sshtest/                # 仅供测试的进程内 SSH 服务器与 SOCKS5/HTTP 代理
+│   ├── sshtest/                # 仅供测试的进程内 SSH 服务器（shell/exec 处理器）与 SOCKS5/HTTP 代理
 │   ├── store/                  # users/sessions/mfa_challenges/recovery_codes 数据访问
 │   ├── terminal/               # 服务端终端会话：SSH shell、VT 模拟器、回放、心跳/keepalive、WebSocket 协议
 │   ├── termstore/              # terminal_sessions 数据访问（只存元数据，不存输出/凭据）
@@ -329,6 +334,68 @@ MFA challenge 5 分钟有效、最多 5 次尝试；恢复码 10 个；请求体
   每个接入最多约 256 KiB 发送队列（外加接入瞬间的回放/快照副本，接入完成后释放）。会话元数据入库，与终端输出无关。
 - 回放/队列/回滚均可通过 `DUNLIN_TERMINAL_*` 调小以适配低内存环境；未做 J14 基准测量（见尚未实现）。
 
+## API Key 与 Agent API（BT6 Phase 1）
+
+### 数据模型（迁移 0005）
+
+`api_keys` 表：`id`、`name`、`prefix`（`dunlin_` + 前 8 位，公开可识别）、`last4`、`key_hash`（完整密钥的 SHA-256 十六进制，
+唯一）、`permissions`（7 项权限名的 JSON 数组）、`created_at`、`last_used_at`、`revoked_at`。活动（未吊销）Key 名称唯一，
+吊销后释放名称。**不存明文密钥**；密钥不加密存储（不需要还原）。
+
+### 密钥格式与存储
+
+- 格式：`dunlin_` + 32 字节 `crypto/rand` 随机数的 base64url（无填充）编码，总长 50 字符（256 bit 熵）。
+- 完整密钥只在 `POST /api/v1/api-keys` 的创建响应里返回一次；列表/详情/审计/日志只有 `prefix` 与 `last4`。
+- 查找：先按 `prefix` 取候选（索引），再用 `SHA-256` + `crypto/subtle` 常量时间比较；前缀不是认证依据。
+- `last_used_at` 最多每 60 秒写库一次（内存节流）；吊销后立即失效。
+- 活动 Key 上限 **50**（代码常量）；名称 1–64 字符且不含控制字符；权限集合必填、只允许 7 个已知名称、至少一项为真。
+
+### 权限模型（每个 Key 独立）
+
+| 权限 | 能力 |
+| --- | --- |
+| `hosts` | 主机 CRUD/读取、凭据/代理密码写入与清除、连接测试、主机分组、known_hosts |
+| `sessions` | 终端会话列表/创建/查看/重命名/挂起/恢复/结束/清理 |
+| `terminal_io` | 终端交互：WebSocket 接入（输出/回放/快照、输入、resize、心跳） |
+| `commands` | 一次性命令执行（SSH exec） |
+| `sftp` | SFTP（**Phase 2 接入**，当前无端点） |
+| `metrics` | 监控历史读取（**Phase 2 接入**，当前无端点） |
+| `audit` | 读取审计日志 |
+
+**`sessions` 与 `terminal_io` 的边界**：会话管理只需 `sessions`；Agent 终端 WebSocket 接入会恢复/标记 attached 会话，
+因此同时要求 `sessions` + `terminal_io`（缺哪个，403 的 `required_permissions` 就列出哪个）。只有 `terminal_io` 的 Key 无法
+列出或接入会话（避免“看不到列表却能盲接 id”）。完整端点×权限矩阵见 API.md 5E.2。
+
+### 鉴权与边界
+
+- Web 管理 API（`/api/v1/api-keys` 等）：登录会话 Cookie + `X-CSRF-Token`（沿用现有约定）；Bearer 不能用于管理 API。
+- Agent API（`/api/v1/agent/...`）：**仅** `Authorization: Bearer <api-key>`；不接受 Cookie（`403 cookie_not_allowed`），
+  即使同时带 Bearer 也拒绝；不使用 CSRF。
+- Agent API 拒绝任何带 `Origin` 头的请求（`403 origin_not_allowed`，含 WebSocket 握手）。API Key 不被浏览器自动附带，
+  浏览器无法用 API Key 发起 Agent API 请求是设计意图；脚本/Agent 不要发送 `Origin`/`Referer`。
+- 401 `invalid_api_key`（缺失/格式错误/未知/已吊销）先于 403 `permission_denied`（`error.required_permissions` 列出缺失权限）。
+- 完整密钥/哈希不进入日志（访问日志只记方法/路径/状态/耗时，不记头与体）、审计或错误响应。
+
+### 终端交互
+
+Agent 终端 WebSocket 复用 5B 的协议与语义（`hello` + 回放 + VT 快照 + 实时输出同一临界区；单接入；心跳；背压；关闭码
+4000–4004），端点为 `GET /api/v1/agent/terminal/sessions/{id}/ws`，Bearer 鉴权、无需 CSRF/Origin。Agent 接入/断开各写一条
+`agent.terminal.attached` / `agent.terminal.detached` 审计（含输入字节数、resize 次数、时长；不含内容）。
+
+### 一次性命令
+
+`POST /api/v1/agent/commands`：通过 `hosts.DialHost`（统一连接层）连接已保存主机，SSH `exec` 一条命令（无 PTY），等待结束，
+返回 `stdout`、`stderr`、`exit_code`、`duration_ms`、`timed_out`、`truncated` 等。非零退出码与超时都是 HTTP 200 的正常结果；
+连接/认证/主机密钥错误沿用连接层结果码与既有 HTTP 映射。超时（默认 30s，最大 300s，可按请求设置）与客户端取消会关闭
+SSH 会话与连接。输出每路默认上限 1 MiB（最大 4 MiB），超出标记截断。命令文本原样发给远端，**不在本地 shell 执行、
+不做引号处理**（quoting 由调用方负责）；不写审计的命令文本或输出。
+
+### API Key 相关审计
+
+`api_key.created` / `api_key.updated` / `api_key.revoked`（含 `prefix`/`permissions`，不含密钥）；Agent 发起的写操作复用
+现有 `host.*`、`terminal.session.*` 等动作名，但 actor 为 `api_key:<名称>`、`actor_user_id=null`、`details.api_key_id`；
+命令为 `agent.command.executed` / `agent.command.failed`。纯读取（列表/审计查询）不写审计；Agent WS 接入/断开写审计。
+
 ## 安全设计
 
 ### 密码与账号
@@ -496,6 +563,14 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
   修改密码并撤销其它会话、会话列表/撤销、TOTP 绑定/启用/登录/重放拒绝/恢复码一次性/关闭、
   challenge 次数上限、审计查询与分页、可信代理 IP/Secure Cookie/HSTS/PublicURL、
   以及“日志与数据库不出现密码/secret/恢复码/令牌”的断言。
+  API Key/Agent API 部分（`internal/app/agent_test.go`）通过真实 HTTP + 真实 WebSocket + 进程内 SSH（shell + exec 处理器）覆盖：
+   管理 API 创建/列表/查看/更新/吊销、完整密钥只返回一次、列表与详情不含完整密钥、库中仅存 SHA-256、名称/权限/上限校验、
+   活动名称唯一与吊销后释放、`last_used_at` 写入与 60 秒节流、吊销后 401 与不可更新；4 个权限 Key 对每个端点组的允许/拒绝与
+   `required_permissions`；Cookie 调 Agent API、Cookie+Bearer、Bearer 调管理 API、无/错/重复 Authorization、带 Origin、
+   未知路径；Agent 主机 CRUD/凭据只写不读回/分组/known_hosts/跳板机冲突与 `host_in_use`；Agent 会话全生命周期；Agent WS
+   `sessions`+`terminal_io` 边界（缺一不可、403 体列出缺失权限）、hello/快照/输入/输出/resize/ping/挂起/重连回放/结束；
+   一次性命令的成功、非零退出、未知命令、输出截断、超时（及时关闭会话）、校验、连接错误码（未信任/认证失败/缺少凭据）、
+   审计不含命令文本/输出；Agent 审计查询过滤/分页/since-until/校验；并发 12 个请求、日志/审计不含密钥。
   终端部分（`internal/app/terminal_test.go`）通过真实 HTTP + 真实 WebSocket + 进程内 SSH echo shell 覆盖：
    创建会话与参数校验、WebSocket 接入（`hello` + 快照 + 实时输出 + 输入回显 + resize + 应用层 ping/pong + 远程标题）、
    异常断开自动挂起、挂起期间输出保留、重连同 `session id` 接回并验证回放/快照恢复、手动挂起/恢复、
@@ -511,15 +586,17 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
   `auth_failed`、测试结果与 `last_probe` 状态；连接路径覆盖密码、带口令私钥、跳板机（含跳板机密钥先确认）、
   HTTP 代理（含认证与错误口令）以及快速连接；`internal/hosts` 测试验证 `DialHost` 返回的客户端可直接用于 SFTP。
 - 进程内测试 SSH 服务器与 SOCKS5/HTTP 代理在 `internal/sshtest`（仅测试使用）：支持密码/公钥认证、
-  `direct-tcpip` 转发与 `sftp` 子系统请求、主机密钥指纹；不需要外网或真实 SSH 服务。
+  `direct-tcpip` 转发与 `sftp` 子系统请求、主机密钥指纹；`ShellHandler` 提供交互 shell，`ExecHandler` 提供一次性
+  `exec`（命令字符串、stdout/stderr、退出码）；不需要外网或真实 SSH 服务。
 - 单元测试覆盖配置解析与校验、迁移幂等/约束、AES-GCM 加解密、TOTP RFC 6238 向量与重放窗口、
   Argon2id 哈希/校验、恢复码生成与规范化、失败限速器、Origin/客户端 IP/WebSocket 同源与 Cookie/CSP 辅助逻辑、
   主机密钥 ID/pending token 签名与过期、sshconn 的认证/主机密钥/代理/跳板机/超时行为。
 - 测试不访问外网（仅回环地址上的进程内服务）；`go test ./...` 在数秒到十几秒内完成。生产默认 Argon2 参数
   （64 MiB）下登录约百毫秒级，测试通过注入参数降低开销，不改生产默认。
 - `go test -race ./internal/terminal/ ./internal/app/ -run 'TestTerminal|TestSnap|TestReplay|TestOutQueue|TestBuildInitial|TestNormalize|TestViewFrom'`
-  覆盖终端并发路径（会话锁、发送队列、心跳/keepalive、WebSocket 读写协程）；受 2 核测试机资源限制，`-race` 仅用于
-  关键并发/协议路径，不默认全量运行。
+  覆盖终端并发路径（会话锁、发送队列、心跳/keepalive、WebSocket 读写协程）；`go test -race ./internal/apikeys/
+  ./internal/app/ -run 'TestAPIKey|TestAgent'` 覆盖 API Key 并发认证/节流与 Agent 端点；受 2 核测试机资源限制，
+  `-race` 仅用于关键并发/协议路径，不默认全量运行。
 
 ## 关键决策记录
 
@@ -558,11 +635,27 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
 | 关闭标签 | 浏览器 `close` 事件 `action=suspend|end`；关闭码 4000/4001/4002/4003/4004 表达可重连性 | 把“挂起/结束 SSH”的选择显式化（B8），客户端可据关闭码决定是否退避重连 |
 | 会话清理 | 不自动回收；`DELETE` 只允许删除已结束记录，运行中/已挂起需先 `/end` | B11 明确不自动回收；避免误删仍在运行的 shell |
 | 优雅退出 | 并行执行 `srv.Shutdown` 与终端管理器结束全部会话（`server_shutdown`、`4004`、审计），再关库 | 被 hijack 的 WebSocket 不受 `http.Server.Shutdown` 管理，必须显式关闭；共享 `DUNLIN_SHUTDOWN_TIMEOUT` |
+| API Key 格式/存储 | `dunlin_` + 32 字节随机数的 base64url；库中只存 SHA-256 + 公开前缀/后 4 位；创建响应只显示一次 | 高熵密钥无需慢哈希；SHA-256 支持前缀查找 + 常量时间比较；数据库泄露不等于 Key 泄露 |
+| Agent API 鉴权 | 只认 `Authorization: Bearer`，与 Cookie 管理 API 互斥；拒绝带 `Origin` 的请求，不用 CSRF | 避免两种身份面混淆；API Key 不被浏览器自动附带，CSRF 不适用；拒绝 Origin 作纵深防御 |
+| Agent 权限边界 | 每 Key 7 项布尔权限；会话管理=`sessions`；WS 接入=`sessions`+`terminal_io`；每个端点服务端校验并返回 `required_permissions` | 权限最小化；接入会恢复/标记会话，属于会话管理；避免只有 I/O 的 Key 盲接会话 |
+| Agent 终端交互 | 复用浏览器 WS 协议与回放/快照/心跳/背压/单接入语义 | 不重复实现协议，天然不丢不重；脚本用支持自定义头的 WS 库即可 |
+| 一次性命令 | SSH `exec`（无 PTY）+ `hosts.DialHost`；非零退出/超时是 200 结果；每路输出上限；不记命令文本 | 复用统一连接层与结果码；避免把命令/输出里的秘密写进审计；CI/Agent 场景可预测 |
+| API Key 吊销 | `revoked_at` 保留行（可查历史、审计可解析），立即失效、不可更新；活动名称唯一、吊销释放名称 | 满足“含增删日志”的可追溯性，同时让 Key 无法复活 |
 
-## 尚未实现 / 已知限制（截至 BT3）
+## 尚未实现 / 已知限制（截至 BT6 Phase 1）
 
 - 前端嵌入与静态资源服务：`/` 目前返回 JSON `404 not_found`；`CSP` 已为新前端预留，但 `style-src` 可能需要复核。
-- SFTP、监控采集、API Key/Agent API 等：尚未实现；后续模块必须复用 SSH 连接层（`DialHost`/`DialQuick`）。
+- SFTP、监控采集：尚未实现；后续模块必须复用 SSH 连接层（`DialHost`/`DialQuick`）。Agent API 的 `sftp`/`metrics`
+  权限位已可配置，但对应端点在 Phase 2 接入（目前没有可调用入口）。
+- Agent API 已知限制：一次性命令不分配 PTY、不支持交互式输入与流式输出、不支持后台命令；命令文本原样发给远端，
+  引号由调用方负责。命令超时/输出上限是代码常量（30s/300s、1 MiB/4 MiB 默认/最大），不是环境变量。
+- API Key：不做过期、轮换、Rate limit、按主机/主机组限定作用域、按 IP 限制（未批准）；活动上限 50 与名称唯一是固定策略。
+  已吊销 Key 保留记录，不提供删除已吊销 Key 的接口（当前无界面/API 需求）。Agent WS 需要能自定义 `Authorization` 头的
+  WebSocket 客户端（浏览器 WebSocket API 不支持；浏览器端应使用 Cookie 终端 WS）。
+- Agent 终端 WebSocket 的单接入语义与浏览器相同：Agent 接入会接管现有浏览器/Agent 接入（旧连接 `4001`），Agent 断开后会话
+  自动挂起；Agent 需自行响应 JSON `ping` 保活。
+- 审计查询：Agent API 与 Web 管理 API 都支持 `since`/`until`（RFC 3339）；保留期/清理仍未实现。Agent 纯读取不写审计，
+  命令与 WS 接入/断开写审计；不记录命令文本、输出或终端数据。
 - 终端目前只支持**已保存主机**（`host_id`）；终端快速连接（不保存主机，A15 的终端形态）尚未接入。创建会话时若主机密钥
   未信任或指纹变化，返回 `409 host_key_unverified` / `409 host_key_mismatch`（不返回 pending token，需先走
   `POST /hosts/{id}/test` + `trust` 流程）。
