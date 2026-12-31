@@ -3,6 +3,38 @@ import { describe, expect, it } from 'vitest';
 import { jsonResponse, makeGroup, makeHost, mockApi, requests, sftpList } from '../test/fixtures';
 import { renderApp } from '../test/renderApp';
 
+function pendingLatest() {
+  return {
+    host_id: 1,
+    host_name: 'atlas',
+    enabled: true,
+    status: 'pending',
+    last_error_code: '',
+    last_error: '',
+    last_success_at: null,
+    last_failure_at: null,
+    consecutive_failures: 0,
+    backoff: false,
+    backoff_until: null,
+    never_sampled: true,
+    sample: null,
+    processes: null,
+  };
+}
+
+function emptyHistory(range: string) {
+  const to = new Date();
+  const from = new Date(to.getTime() - (range === '1h' ? 3600_000 : 86_400_000));
+  return {
+    host_id: 1,
+    host_name: 'atlas',
+    from: from.toISOString(),
+    to: to.toISOString(),
+    bucket_seconds: 60,
+    points: [],
+  };
+}
+
 function authenticatedRoutes(
   hosts = [makeHost()],
   groups = [makeGroup()],
@@ -33,6 +65,9 @@ function authenticatedRoutes(
           },
         ],
       }),
+    'GET /api/v1/hosts/1/monitoring/latest': () => jsonResponse(200, pendingLatest()),
+    'GET /api/v1/hosts/1/monitoring/history?range=1h&bucket=60&max_points=120': () =>
+      jsonResponse(200, emptyHistory('1h')),
     ...overrides,
   });
 }
@@ -124,7 +159,7 @@ describe('host workspace', () => {
     );
 
     await actor.click(within(viewSwitch).getByRole('link', { name: 'Monitor' }));
-    expect(await screen.findByText('Monitor arrives in a later phase')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Host signals' })).toBeInTheDocument();
     expect(window.location.pathname).toBe('/hosts/1/monitor');
   });
 

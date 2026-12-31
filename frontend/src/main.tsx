@@ -11,6 +11,7 @@ import './styles/components.css';
 import './styles/management.css';
 import './styles/terminal.css';
 import './styles/files.css';
+import './styles/monitor.css';
 
 const container = document.getElementById('root');
 if (!container) {

@@ -1377,6 +1377,220 @@ export const en = {
   'error.invalid_range.title': 'The saved download position is no longer valid',
   'error.invalid_range.text':
     'The file changed on the server since the partial download. The download will restart from the beginning.',
+
+  // Monitor (merged; appended)
+    'monitor.title': 'Host signals',
+
+  'monitor.loading': 'Loading monitoring data…',
+
+  'monitor.refresh': 'Refresh',
+
+  'monitor.refreshing': 'Refreshing…',
+
+  'monitor.openServers': 'Open Servers',
+
+  'monitor.range.label': 'Time range',
+
+  'monitor.range.1h': 'Last 60 minutes',
+
+  'monitor.range.24h': 'Last 24 hours',
+
+  'monitor.range.7d': 'Last 7 days',
+
+  'monitor.meta.sampled': 'Sampled every 60s',
+
+  'monitor.meta.sampledTitle': 'Default collection interval. DUNLIN_MONITORING_INTERVAL can change it.',
+
+  'monitor.meta.retention': 'default retention 1 year',
+
+  'monitor.meta.retentionTitle':
+    'Default retention for samples and Top processes. DUNLIN_MONITORING_RETENTION can change it.',
+
+  'monitor.meta.bucket': 'aggregated to {bucket}',
+
+  'monitor.meta.samplePerBucket': '1 sample per bucket',
+
+  'monitor.meta.updated': 'updated {time}',
+
+  'monitor.signals.label': 'Host signal history',
+
+  'monitor.signal.cpu': 'CPU',
+
+  'monitor.signal.cpuUnit': 'usage %',
+
+  'monitor.signal.memory': 'Memory',
+
+  'monitor.signal.memoryUnit': 'used',
+
+  'monitor.signal.network': 'Network',
+
+  'monitor.signal.networkUnit': 'inbound',
+
+  'monitor.note.peak': 'peak {peak}',
+
+  'monitor.note.ofTotal': 'of {total}',
+
+  'monitor.note.out': 'out {value}',
+
+  'monitor.note.lastInRange': 'last in range',
+
+  'monitor.chart.aria': '{signal} over the {range}: current {current}, peak {peak}',
+
+  'monitor.chart.ariaEmpty': '{signal} over the {range}: no samples',
+
+  'monitor.chart.loading': 'Loading…',
+
+  'monitor.chart.noData': 'No data in range',
+
+  'monitor.signal.emptyTitle': 'No samples in this range',
+
+  'monitor.signal.emptyText':
+    'Collection is running, but this host has no stored samples inside the selected time range. Try a wider range.',
+
+  'monitor.signal.emptyTitleDisabled': 'Collection is off — no samples stored',
+
+  'monitor.signal.emptyTextDisabled':
+    'DUNLIN_MONITORING_ENABLED is false, so nothing has been collected for this host. Turn collection on and restart Dunlin to fill this view.',
+
+  'monitor.signal.emptyTitlePending': 'Waiting for the first collection',
+
+  'monitor.signal.emptyTextPending':
+    'Dunlin samples this host every 60 seconds by default. The first chart appears after the first successful collection.',
+
+  'monitor.process.title': 'Top processes',
+
+  'monitor.process.meta': 'by CPU',
+
+  'monitor.process.rowAria': '{name} (pid {pid}): {cpu} CPU, {rss} RSS',
+
+  'monitor.process.noSample.title': 'No sample yet',
+
+  'monitor.process.noSample.text': 'Top processes are stored with each sample. They appear after the first collection.',
+
+  'monitor.process.empty.title': 'No process snapshot in this sample',
+
+  'monitor.process.empty.text': 'Top processes are turned off (DUNLIN_MONITORING_TOP_N=0) or none were readable at collection time.',
+
+  'monitor.now.title': 'Now',
+
+  'monitor.now.empty.title': 'No readings yet',
+
+  'monitor.now.empty.text': 'Values from the latest successful sample appear here. Nothing is shown until that sample exists.',
+
+  'monitor.now.load': 'Load avg',
+
+  'monitor.now.disk': 'Disk used',
+
+  'monitor.now.diskRead': 'Disk read',
+
+  'monitor.now.diskWrite': 'Disk write',
+
+  'monitor.now.diskIops': 'Disk IOPS',
+
+  'monitor.now.swap': 'Swap',
+
+  'monitor.now.temp': 'Temp',
+
+  'monitor.now.processes': 'Processes',
+
+  'monitor.now.uptime': 'Uptime',
+
+  'monitor.now.lastSample': 'Last sample',
+
+  'monitor.now.tempValue': 'CPU {cpu} · disk {disk}',
+
+  'monitor.now.iopsValue': '{read} read / {write} write',
+
+  'monitor.status.ok': 'Collecting',
+
+  'monitor.status.pending': 'Pending',
+
+  'monitor.status.failing': 'Failing',
+
+  'monitor.status.backoff': 'Backing off',
+
+  'monitor.status.disabled': 'Collection off',
+
+  'monitor.notice.disabled.title': 'Monitoring collection is disabled',
+
+  'monitor.notice.disabled.text':
+    'DUNLIN_MONITORING_ENABLED is false, so no new samples are collected. Stored history stays readable here.',
+
+  'monitor.notice.pending.title': 'Waiting for the first collection',
+
+  'monitor.notice.pending.text':
+    'This host has not succeeded yet. Collection runs every 60 seconds by default, so the first readings may appear shortly.',
+
+  'monitor.notice.failing.title': 'Metrics collection is failing',
+
+  'monitor.notice.failing.text': 'Last attempt {time}: {failure}. {hint}',
+
+  'monitor.notice.backoff.title': 'Metrics collection is backing off',
+
+  'monitor.notice.backoff.text': 'Last attempt {time}: {failure}. {retry}. {hint}',
+
+  'monitor.notice.retryAt': 'Next retry at {time}',
+
+  'monitor.notice.retryAuto': 'Dunlin retries on its own after the backoff',
+
+  'monitor.failure.host_key_unverified': 'Host key not trusted',
+
+  'monitor.failure.host_key_mismatch': 'Host key changed',
+
+  'monitor.failure.credential_missing': 'Credential missing',
+
+  'monitor.failure.credential_unreadable': 'Credential unreadable',
+
+  'monitor.failure.private_key_invalid': 'Private key rejected',
+
+  'monitor.failure.private_key_passphrase_required': 'Private key passphrase missing',
+
+  'monitor.failure.auth_failed': 'Authentication failed',
+
+  'monitor.failure.connection_failed': 'Connection failed',
+
+  'monitor.failure.timeout': 'Timed out',
+
+  'monitor.failure.exec_failed': 'Remote command failed',
+
+  'monitor.failure.parse_failed': 'Output could not be parsed',
+
+  'monitor.failure.unsupported_host': 'Not a supported Linux host',
+
+  'monitor.failure.canceled': 'Collection was canceled',
+
+  'monitor.failure.internal_error': 'Server error',
+
+  'monitor.failure.unknown': 'Collection failed ({code})',
+
+  'monitor.failure.hint.key':
+    'Background collection never trusts a key on its own. Test the connection and confirm the fingerprint, or Forget host key in Servers if it changed.',
+
+  'monitor.failure.hint.credential':
+    'Update the password or private key for this host in Servers, then test the connection.',
+
+  'monitor.failure.hint.connection':
+    'Check the address, port, network, proxy or jump host in Servers. The next collection retries automatically.',
+
+  'monitor.failure.hint.unsupported':
+    'Collection reads Linux /proc and /sys. Non-Linux hosts cannot be sampled.',
+
+  'monitor.failure.hint.generic':
+    'The next collection retries automatically. Check the Dunlin logs if it keeps failing.',
+
+  'monitor.error.unavailable.title': 'Monitoring is not available',
+
+  'monitor.error.unavailable.text':
+    'This server instance does not provide the monitoring read API. Unavailable monitoring is not shown as zero.',
+
+  'monitor.error.notFound.title': 'Host not found',
+
+  'monitor.error.notFound.text': 'This host is no longer on the server or the link is stale.',
+
+  'monitor.error.validation.title': 'The history request was rejected',
+
+  'monitor.error.validation.text':
+    'The server did not accept the range or bucket parameters. Try again or pick another range.',
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -2651,6 +2865,207 @@ export const zh: Record<MessageKey, string> = {
   'error.remote_io_error.text': '主机报告了 I/O 错误。请重试；如持续失败，请检查主机的 SFTP 服务。',
   'error.invalid_range.title': '保存的下载位置已失效',
   'error.invalid_range.text': '文件在部分下载之后已于服务器上变化，下载将从头开始。',
+
+  // 监控页面（合并追加）
+    'monitor.title': '主机信号',
+
+  'monitor.loading': '正在载入监控数据…',
+
+  'monitor.refresh': '刷新',
+
+  'monitor.refreshing': '正在刷新…',
+
+  'monitor.openServers': '打开“服务器”',
+
+  'monitor.range.label': '时间范围',
+
+  'monitor.range.1h': '最近 60 分钟',
+
+  'monitor.range.24h': '最近 24 小时',
+
+  'monitor.range.7d': '最近 7 天',
+
+  'monitor.meta.sampled': '每 60 秒采样',
+
+  'monitor.meta.sampledTitle': '默认采集间隔，可通过 DUNLIN_MONITORING_INTERVAL 修改。',
+
+  'monitor.meta.retention': '默认保留 1 年',
+
+  'monitor.meta.retentionTitle': '样本与 Top 进程的默认保留期，可通过 DUNLIN_MONITORING_RETENTION 修改。',
+
+  'monitor.meta.bucket': '聚合为 {bucket}',
+
+  'monitor.meta.samplePerBucket': '每个桶 1 个样本',
+
+  'monitor.meta.updated': '更新于 {time}',
+
+  'monitor.signals.label': '主机信号历史',
+
+  'monitor.signal.cpu': 'CPU',
+
+  'monitor.signal.cpuUnit': '使用率 %',
+
+  'monitor.signal.memory': '内存',
+
+  'monitor.signal.memoryUnit': '已用',
+
+  'monitor.signal.network': '网络',
+
+  'monitor.signal.networkUnit': '入站',
+
+  'monitor.note.peak': '峰值 {peak}',
+
+  'monitor.note.ofTotal': '共 {total}',
+
+  'monitor.note.out': '出站 {value}',
+
+  'monitor.note.lastInRange': '范围内最近值',
+
+  'monitor.chart.aria': '{signal}（{range}）：当前 {current}，峰值 {peak}',
+
+  'monitor.chart.ariaEmpty': '{signal}（{range}）：暂无样本',
+
+  'monitor.chart.loading': '载入中…',
+
+  'monitor.chart.noData': '范围内暂无数据',
+
+  'monitor.signal.emptyTitle': '此时间范围内没有样本',
+
+  'monitor.signal.emptyText': '采集仍在运行，但所选时间范围内没有已保存的样本。可以试试更宽的时间范围。',
+
+  'monitor.signal.emptyTitleDisabled': '采集已关闭 — 尚未保存样本',
+
+  'monitor.signal.emptyTextDisabled': 'DUNLIN_MONITORING_ENABLED=false，此主机尚未采集过。启用采集并重启 Dunlin 后这里才会有数据。',
+
+  'monitor.signal.emptyTitlePending': '等待首次采集',
+
+  'monitor.signal.emptyTextPending': 'Dunlin 默认每 60 秒采集一次此主机。首次成功采集后，这里才会出现曲线。',
+
+  'monitor.process.title': 'Top 进程',
+
+  'monitor.process.meta': '按 CPU',
+
+  'monitor.process.rowAria': '{name}（pid {pid}）：CPU {cpu}，RSS {rss}',
+
+  'monitor.process.noSample.title': '还没有样本',
+
+  'monitor.process.noSample.text': 'Top 进程随每次样本一起保存，首次采集成功后才会出现。',
+
+  'monitor.process.empty.title': '这次样本没有进程快照',
+
+  'monitor.process.empty.text': 'Top 进程已关闭（DUNLIN_MONITORING_TOP_N=0），或采集时没有可读的进程。',
+
+  'monitor.now.title': '当前',
+
+  'monitor.now.empty.title': '还没有读数',
+
+  'monitor.now.empty.text': '最近一次成功采样的读数会显示在这里。在样本产生前不显示任何数值。',
+
+  'monitor.now.load': '负载',
+
+  'monitor.now.disk': '磁盘已用',
+
+  'monitor.now.diskRead': '磁盘读',
+
+  'monitor.now.diskWrite': '磁盘写',
+
+  'monitor.now.diskIops': '磁盘 IOPS',
+
+  'monitor.now.swap': 'Swap',
+
+  'monitor.now.temp': '温度',
+
+  'monitor.now.processes': '进程数',
+
+  'monitor.now.uptime': '运行时间',
+
+  'monitor.now.lastSample': '最近样本',
+
+  'monitor.now.tempValue': 'CPU {cpu} · 磁盘 {disk}',
+
+  'monitor.now.iopsValue': '读 {read} / 写 {write}',
+
+  'monitor.status.ok': '采集中',
+
+  'monitor.status.pending': '等待中',
+
+  'monitor.status.failing': '采集失败',
+
+  'monitor.status.backoff': '退避中',
+
+  'monitor.status.disabled': '采集已关闭',
+
+  'monitor.notice.disabled.title': '监控采集已关闭',
+
+  'monitor.notice.disabled.text': 'DUNLIN_MONITORING_ENABLED=false，不会产生新样本。已保存的历史仍可在此查看。',
+
+  'monitor.notice.pending.title': '等待首次采集',
+
+  'monitor.notice.pending.text': '此主机尚未成功采集过。默认每 60 秒采集一次，首批读数可能很快就会出现在这里。',
+
+  'monitor.notice.failing.title': '指标采集失败',
+
+  'monitor.notice.failing.text': '最近一次尝试（{time}）：{failure}。{hint}',
+
+  'monitor.notice.backoff.title': '指标采集正在退避',
+
+  'monitor.notice.backoff.text': '最近一次尝试（{time}）：{failure}。{retry}。{hint}',
+
+  'monitor.notice.retryAt': '下次重试时间 {time}',
+
+  'monitor.notice.retryAuto': 'Dunlin 会在退避结束后自动重试',
+
+  'monitor.failure.host_key_unverified': '主机密钥尚未信任',
+
+  'monitor.failure.host_key_mismatch': '主机密钥已变化',
+
+  'monitor.failure.credential_missing': '缺少凭据',
+
+  'monitor.failure.credential_unreadable': '凭据无法读取',
+
+  'monitor.failure.private_key_invalid': '私钥被拒绝',
+
+  'monitor.failure.private_key_passphrase_required': '缺少私钥口令',
+
+  'monitor.failure.auth_failed': '认证失败',
+
+  'monitor.failure.connection_failed': '连接失败',
+
+  'monitor.failure.timeout': '超时',
+
+  'monitor.failure.exec_failed': '远程命令失败',
+
+  'monitor.failure.parse_failed': '输出无法解析',
+
+  'monitor.failure.unsupported_host': '不是受支持的 Linux 主机',
+
+  'monitor.failure.canceled': '采集被取消',
+
+  'monitor.failure.internal_error': '服务器错误',
+
+  'monitor.failure.unknown': '采集失败（{code}）',
+
+  'monitor.failure.hint.key': '后台采集不会自行信任主机密钥。请测试连接并确认指纹；如指纹已变化，请在“服务器”中忘记主机密钥后重新确认。',
+
+  'monitor.failure.hint.credential': '请在“服务器”中更新此主机的密码或私钥，然后测试连接。',
+
+  'monitor.failure.hint.connection': '请在“服务器”中检查地址、端口、网络、代理或跳板机。下一次采集会自动重试。',
+
+  'monitor.failure.hint.unsupported': '采集依赖 Linux 的 /proc 与 /sys。非 Linux 主机无法采集。',
+
+  'monitor.failure.hint.generic': '下一次采集会自动重试。如果持续失败，请查看 Dunlin 日志。',
+
+  'monitor.error.unavailable.title': '监控不可用',
+
+  'monitor.error.unavailable.text': '此服务器实例未提供监控读取接口。不可用的监控不会显示为 0。',
+
+  'monitor.error.notFound.title': '未找到主机',
+
+  'monitor.error.notFound.text': '此主机已不在服务器上，或链接已过期。',
+
+  'monitor.error.validation.title': '历史请求被拒绝',
+
+  'monitor.error.validation.text': '服务器未接受时间范围或桶宽参数。请重试或换一个范围。',
 };
 
 export const dictionaries: Record<Lang, Record<MessageKey, string>> = { en, zh };

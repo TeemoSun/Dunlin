@@ -22,6 +22,9 @@ import type {
   SftpEntry,
   SftpListResponse,
   SftpPreview,
+  MonitoringHistoryResponse,
+  MonitoringLatestResponse,
+  MonitoringRange,
   TestResult,
   TotpEnableResponse,
   TotpSetupResponse,
@@ -343,4 +346,33 @@ export function getSftpPreview(hostId: number, path: string): Promise<SftpPrevie
   return apiRequest<SftpPreview>(
     `${sftpBase(hostId)}/preview?path=${encodeURIComponent(path)}`,
   );
+}
+/* ---------------------------------------------------------------------------
+ * Monitoring reads (API.md 5D.2/5D.3). GET only, session cookie, no CSRF,
+ * and deliberately not audited by the backend.
+ * ------------------------------------------------------------------------- */
+
+export function getMonitoringHistory(
+  hostId: number,
+  range: MonitoringRange,
+  options: { bucketSeconds: number; maxPoints: number; signal?: AbortSignal },
+): Promise<MonitoringHistoryResponse> {
+  const params = new URLSearchParams({
+    range,
+    bucket: String(options.bucketSeconds),
+    max_points: String(options.maxPoints),
+  });
+  return apiRequest<MonitoringHistoryResponse>(
+    `/hosts/${hostId}/monitoring/history?${params.toString()}`,
+    { signal: options.signal },
+  );
+}
+
+export function getMonitoringLatest(
+  hostId: number,
+  options: { signal?: AbortSignal } = {},
+): Promise<MonitoringLatestResponse> {
+  return apiRequest<MonitoringLatestResponse>(`/hosts/${hostId}/monitoring/latest`, {
+    signal: options.signal,
+  });
 }
