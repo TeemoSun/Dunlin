@@ -1172,6 +1172,223 @@ value; byte formatting keeps one decimal for large units; the Top-process
 list uses a fixed 7px gap instead of space-between so the rows sit under the
 panel heading.
 
+## Frontend polish phase (C3, C27, I5, I6, I23)
+
+This phase closes the confirmed v1 polish items on top of the existing
+terminal, files and monitor views. No new runtime dependency was added; the
+new styles live in `src/styles/polish.css` (imported once at the end of
+`src/main.tsx`) so `components.css`, `terminal.css` and the other feature
+stylesheets stay untouched.
+
+### Tab order, rename, groups and context menu (C3)
+
+- **Rename on the tab itself**: double-click a tab, press **F2** on the
+  focused tab, or use the menu's *Rename…* entry. The tab title turns into an
+  inline input (Enter saves, Escape cancels; Save/Cancel buttons are also
+  present). It calls the same `PUT /terminal/sessions/{id}` with
+  `{"title": ...}` as the Sessions drawer. Empty/whitespace titles,
+  control characters and >100 characters are rejected locally with the same
+  copy as the drawer; a server rejection (for example `validation_error`)
+  is shown inline under the input and the editor stays open with the typed
+  draft. Titles still follow OSC 0/2 when the remote sets one.
+- **Drag reorder**: HTML5 drag-and-drop within the tab bar. The target tab
+  shows a 2px accent insertion line on the side the tab will land
+  (`is-drop-before` / `is-drop-after`), and the dragged tab dims. Drop
+  position is chosen from the pointer's position relative to the target
+  midpoint. A drag never switches the active tab.
+- **Keyboard alternative**: focus a tab and press **Alt+Shift+←/→** to move
+  it one step within its own group (focus follows the tab). The menu also has
+  Move left / right / start / end. **Shift+F10** or the ContextMenu key opens
+  the menu from the focused tab.
+- **Groups** are client-side only, named 1–40 characters, unique
+  case-insensitively, created from the tab menu (*New group…*, moving the tab
+  in), the group manager, or the group header menu. A group header appears
+  inline at the start of its tabs with a count, a chevron collapse toggle
+  (`aria-expanded`) and its own menu (Rename group… / Delete group / New
+  group…). All ungrouped tabs render first, then groups in creation order;
+  a group with no tabs renders no header, so an ungrouped tab bar looks
+  exactly as before. Delete confirms ("its N tabs move back to No group")
+  and never touches the sessions. A group deleted while collapsed is gone.
+  The toolbar shows a Manage groups button only once a group exists.
+- **Context menu** (`TabMenu.tsx`, `role="menu"`): Rename…, Move left/right,
+  Move to start/end, Move to group submenu (No group + each group + New
+  group…), Close other tabs, Close ended tabs, Close tab. Arrow Up/Down/Home/
+  End move between items, Escape closes, a pointer-down outside closes,
+  scroll/resize closes, Tab is trapped, focus starts on the first item and
+  returns to the opener. Positioning is written with CSSOM custom properties
+  (`--menu-left` / `--menu-top`), clamped to the viewport; no inline style
+  attribute and no shadows. A per-tab "…" button next to Close opens the same
+  menu on touch devices (hover-only affordances do not exist there), and
+  group headers have their own "…" menu.
+- **Close other tabs** asks once: *Suspend all sessions* (default) or *End all
+  SSH sessions*, with the same copy as the single-tab close dialog. Each
+  session goes through the same socket close handshake / REST fallback as
+  the single-tab path; Cancel sends nothing; the active tab is kept; the run
+  stops on the first failure and reports it inside the dialog (remaining tabs
+  stay open). Nothing is closed silently.
+- **Close ended tabs** deletes only ended records (`DELETE`, allowed for
+  ended sessions only) after confirmation; it is disabled when there is no
+  ended tab. A tab counts as ended when its session record says `ended` or
+  its connection status is ended. No SSH session is touched.
+- **Real limits**: tab order and group membership are **not persisted**.
+  The API has no ordering/group fields, so a page reload returns to the
+  server's order and drops all groups; these are view-only affordances for
+  the current browser tab (no localStorage is used). Group names are not
+  translated. Ended tabs are still not reopened on load. Rename does not
+  update the tab's `remoteTitles` entry: a remote OSC title, when present,
+  takes precedence over the session title as before.
+
+### Touch: pinch zoom, long-press selection, safe areas (C27)
+
+- **Pinch zoom** is bound to the terminal frame with Pointer Events filtered
+  to `pointerType === 'touch'` (a mouse on desktop can never trigger it).
+  Two touch pointers start a pinch; the distance ratio around the size at
+  gesture start maps through a gentle exponent to a font size clamped to
+  **9–20px**, applied as xterm's `options.fontSize` followed by fit and a
+  resize notification. A short toast shows `Terminal font size: Npx`. Only
+  multi-touch is `preventDefault`ed; single-finger scrolling is untouched.
+  The chosen size is **not persisted** and is a per-pane runtime value; a
+  viewport resize keeps the pinch-chosen size (until reload), while panes
+  created earlier without a pinch still follow the responsive 13/12px rule.
+  There is no font-size setting UI (C10 is out of scope).
+- **Long press** (500 ms, single touch, cancelled by movement >10px or a
+  second finger) computes the cell under the finger from the pane geometry,
+  reads the buffer line through xterm's **public** `buffer.active.getLine()`
+  and `translateToString()`, selects the word with the public
+  `term.select(column, row, length)` (0-based column, absolute buffer row;
+  non-word characters select a single character) and opens a small action
+  bar: *Copy selected text*, *Select all visible*, *Paste*, *Cancel
+  selection*, plus a character count. Copy uses the clipboard API with the
+  existing denied/empty messages; Paste pastes into xterm (bracketed paste
+  still applies); Select all calls `term.selectAll()`. Escape dismisses the
+  bar. The bar is rendered at ≤720px only (it is a touch affordance); a
+  long press on a desktop mouse does nothing. Cell geometry is approximated
+  from the font size (`0.6em` width, line-height 1.65) and the pane's 12px
+  padding — it is a word-grained selection, not pixel-perfect; the real
+  xterm mouse-selection path is still the way to make an arbitrary range.
+  No private xterm API is used; a missing method simply leaves the buffer
+  text unselected (the bar still shows the line's word from the same public
+  read).
+- **Safe areas**: `index.html` viewport now includes `viewport-fit=cover`.
+  The mobile key bar's bottom padding is `max(8px, env(safe-area-inset-bottom))`
+  (unchanged), the new bottom tab bar and the main area's bottom padding
+  respect the bottom inset, the topbar respects the top inset at ≤719px, and
+  the key bar keeps its own safe-area padding inside the terminal frame so it
+  never collides with the bottom bar. `height: 100dvh` was already in use
+  for `.app` and the `<980px` rail; the terminal frame flexes inside it.
+  Real notch devices were not available: this was verified by computed-style
+  inspection and screenshots in a desktop viewport, not on hardware.
+- **Not verified on a real touch device**: the gesture wiring is covered by
+  jsdom tests that dispatch Pointer/Touch events and inspect the chosen font
+  size, the selected word and the action bar. Real pinch feel, iOS Safari
+  gesture conflicts and long-press timing on hardware are unverified; the
+  implementation deliberately avoids `user-scalable=no` (page zoom stays
+  available) and only prevents the two-finger move inside the terminal. The
+  pane uses `touch-action: pan-y` (vertical one-finger scrolling stays native,
+  browser pinch-zoom is disabled over the terminal so the two-finger gesture
+  is the font zoom). A DOM `touchmove` handler is not registered, so the
+  browser's native scrolling inside xterm is undisturbed. A pinch also
+  dismisses an open long-press action bar; the action bar sits above the
+  mobile key bar and the toast is raised clear of it.
+
+### Collapsible, resizable rail (I5)
+
+- On desktop (≥981px) a button at the left of the topbar collapses the rail
+  (CSS hides it; the button stays and becomes *Expand host list*). The state
+  is persisted under `dunlin.rail` (`open` / `collapsed`). The rail and its
+  handle are hidden only at the desktop breakpoint — the <980px drawer and
+  its focus handling are unchanged, and the mobile toggle is not shown.
+- A `role="separator"` handle (focusable, `aria-orientation="vertical"`,
+  `aria-valuemin=220`, `aria-valuemax=420`, `aria-valuenow`, `aria-valuetext`)
+  sits on the rail's right edge. Dragging uses pointer capture and clamps
+  220–420px (default 272), persisting to `dunlin.railWidth`; double-click
+  resets to the default; ←/→ move by 16px, Home/End jump to the limits and
+  Enter resets. While dragging, text selection is suppressed and the cursor
+  is `col-resize`. The width is published as the CSS custom property
+  `--rail-width` on the `.app` element via CSSOM (`style.setProperty`) —
+  this is the only dynamic geometry value and is permitted under
+  `style-src 'self'`; no inline style attribute is used. Terminal panes
+  refit because the existing `ResizeObserver` sees the container change.
+- Keyboard/AT: the separator is reachable and operable; the toggle has
+  `aria-expanded`/`aria-controls`. Focus returns to the toggle when the rail
+  is collapsed.
+
+### Mobile bottom tab bar (I6)
+
+- Below 720px a fixed bottom bar (`Main navigation`) contains **Servers**
+  (with a host count), **Terminal / Files / Monitor** (only when a host is
+  open), and **API keys**. The current target has `aria-current="page"` and
+  an accent tint. The topbar's segmented view switch is hidden at the same
+  breakpoint, so the two never compete. The bar respects
+  `env(safe-area-inset-bottom)`; the main area gets bottom padding so the
+  last row and the terminal key bar are not covered. The key bar stays
+  inside the terminal frame above it. Control pages without a host show just
+  Servers and API keys. No session badge/notification was added (I10 is out
+  of scope).
+- Keyboard: links are ordinary anchors in DOM order; focus rings use the
+  shared accent outline. Desktop layouts are untouched (the bar is
+  `display: none` from 720px up).
+
+### Loading skeletons (I23)
+
+- A shared `Skeleton` component renders quiet `--panel-2` bars inside a
+  `role="status"` + `aria-busy="true"` live region whose accessible name is
+  the existing loading copy (the visible label is also rendered; the bars
+  are `aria-hidden`). **Servers**, **API keys** and **Audit log** replace
+  their dashed loading placeholder with a table-like skeleton (6/5/7 rows,
+  column counts vary); the **terminal** initial session load, **Files**
+  first folder load and **Monitor** first load use ink/pane-toned
+  skeletons inside their own frames. Spinner-only loads that remain
+  (history inline, refresh buttons, paused/loading-more) are unchanged.
+  Data loading logic, error/empty states and the existing loading copy keys
+  are untouched.
+- Motion is one 160ms opacity fade on the label only, disabled under
+  `prefers-reduced-motion: reduce`; there is no per-row entrance animation
+  and no layout shift (rows reserve the same padding as the real tables).
+  Tests assert the live-region/`aria-busy` contract and the reduced-motion
+  rule in the stylesheet.
+- **Not covered**: Settings' active-sessions list and account facts still
+  show their existing quiet loading text (not a skeleton); Auth flows are
+  unchanged; the sidebar host list keeps its text loading row.
+
+### Tests and verification for this phase
+
+- `npm run typecheck`, `npm run build` and `npm test` were run in the
+  worktree. The suite is **21 files / 324 tests** (the pre-existing 20 files /
+  295 tests plus new tests below), all passing; the production build emits
+  the same single JS/CSS bundle pair (bundle-size warning unchanged from the
+  terminal phase).
+- New tests: `src/terminal/tabModel.test.ts` (ordering, groups, validation,
+  gesture math); terminal workspace tests for keyboard/context-menu open,
+  Escape/outside close, rename success/failure/empty, drag reorder with the
+  drop line, Alt+Shift+Arrow move, group create/move/collapse/delete,
+  Close other tabs (Cancel/Suspend all/End all) and Close ended tabs;
+  pinch and long-press tests (font-size option change, toast, `select`
+  call, action bar, copy, select-all, Escape); shell tests for rail
+  collapse/persist/restore, pointer drag with clamping, double-click reset,
+  keyboard resize, bottom-nav `aria-current`, and the skeleton live region.
+- jsdom cannot render real xterm or real touch hardware; the new tests mock
+  xterm/WebSocket exactly like the existing terminal suite and dispatch
+  Pointer/Touch events directly. Drag events in jsdom have no `clientX`, so
+  the drop-side test constructs the event manually. The pre-existing
+  `servers.test.tsx` "keeps the draft" test failed once during a full
+  parallel run under memory pressure and passed on every re-run (including a
+  full-suite re-run); it is unrelated to this phase's files.
+
+### Known limits
+
+- Client-side tab order/groups are not persisted (see above); group names
+  are plain client strings and are not i18n keys.
+- Pinch/long-press are unverified on real touch hardware; no pinch during a
+  search bar open (the search box covers the tab/top region; the gestures
+  only bind the terminal frame).
+- The long-press action bar is deliberately limited to the terminal pane; it
+  does not appear over the rejoin strip or banners.
+- The rail width/collapse preferences are per-browser (localStorage), like
+  theme and language; they are not sent to the server.
+- Skeleton coverage stops at the lists named above (Settings/auth not
+  changed).
+
 ## Dependencies
 
 Runtime: `react@19.3.1`, `react-dom@19.3.1`, `@xterm/xterm@6.0.0`,

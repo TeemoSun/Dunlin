@@ -10,6 +10,7 @@ import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
 import { Link } from '../../components/Link';
 import { Spinner } from '../../components/Spinner';
+import { Skeleton } from '../../components/Skeleton';
 import { useI18n } from '../../i18n/I18nProvider';
 import { ViewState } from '../ViewState';
 import { NowPanel } from './monitor/NowPanel';
@@ -288,10 +289,13 @@ export function MonitorWorkspace({ host }: { host: Host }) {
             }
           />
         ) : !latest ? (
-          <div className="monitor-loading" role="status">
-            <Spinner size={20} />
-            <span>{t('monitor.loading')}</span>
-          </div>
+          <Skeleton
+            tone="monitor"
+            label={t('monitor.loading')}
+            rows={3}
+            columns={3}
+            className="monitor-skeleton"
+          />
         ) : (
           <>
             {latest.status === 'disabled' ? (

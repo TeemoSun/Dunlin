@@ -10,6 +10,7 @@ import { useI18n } from '../i18n/I18nProvider';
 import { formatDateTime } from '../lib/format';
 import { ViewState } from './ViewState';
 import { AUDIT_ACTION_OPTIONS, auditActionLabel, detailLabel, formatDetailValue } from './audit/audit';
+import { Skeleton } from '../components/Skeleton';
 
 const PAGE_SIZE = 50;
 
@@ -206,7 +207,7 @@ export function AuditPage() {
           }
         />
       ) : state.status === 'loading' && !hasRows ? (
-        <ViewState icon="audit" title={t('audit.loading')} />
+        <Skeleton label={t('audit.loading')} rows={7} columns={5} />
       ) : !hasRows ? (
         <ViewState
           icon="audit"

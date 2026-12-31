@@ -12,6 +12,7 @@ import './styles/management.css';
 import './styles/terminal.css';
 import './styles/files.css';
 import './styles/monitor.css';
+import './styles/polish.css';
 
 const container = document.getElementById('root');
 if (!container) {
