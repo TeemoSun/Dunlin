@@ -400,6 +400,14 @@ Dunlin 的界面是一间安静的海岸观测站：深色的主机侧栏像夜�
 - **错误与恢复**：主机密钥未确认/指纹变化/凭据缺失等创建失败使用同一错误文案体系（可读原因 + "Open Servers" / "Try again" 恢复动作），不在此流程展示 pending token 或信任按钮；被接管（4001）与挂起（4000）给出 Reattach / Restore，协议错误（1008）停止重试。
 - **分包提示**：终端加入后单 JS 包约 0.9 MB（gzip ~248 KB）；暂未按需拆分 xterm，作为后续优化项，不影响当前视觉与协议。
 
+### Files（SFTP 工作台）实现补充
+- **布局**：沿用 demo 的 Files 两栏：左侧文件表（sticky 表头、文件/文件夹图标、大小与修改时间等宽列）、右侧 440px Details / Transfers 面板；窄屏（≤980px）改为垂直堆叠，390px 下不横向溢出（表格容器内部滚动）。
+- **传输队列（客户端驱动）**：队列状态只存在于组件内存，不持久化、不上传服务器（刷新/离开视图中止在途传输）。并发上限 2；429 按 `Retry-After`（1–60s）自动重排最多 2 次；上传每个文件一次原始 octet-stream 请求（不使用 multipart），文件夹先逐级 `mkdir`；单文件下载支持 Range/If-Range 续传，但仅在 128 MiB 内存缓冲上限内可用，超出或浏览器不支持流式时降级为浏览器原生下载（无进度/暂停/续传，卡片上明确标注）；多文件/文件夹 zip 为流式打包，**不可续传**，中断后只能 Start again 重新请求。卡片沿用 demo 的进度条、状态徽标（Uploading / Paused / Failed / Interrupted / Done）与按状态操作。
+- **文件操作与对话框**：每行有操作菜单与 Details 面板两条路径；新建文件夹、重命名、复制/移动、删除（递归需确认）、chmod（0000–0777）用 Dialog 承载，错误就地显示并保留输入；多选显示已选计数、Download selection（zip）与批量删除。
+- **预览**：文本/HTML/SVG 一律以 React 文本节点渲染（不解析、不 innerHTML）；图片用 `<img>`、PDF 用同源沙箱 `<iframe>`（服务端响应自带 `default-src 'none'; sandbox`）；二进制显示原因 + Download；截断提示保留。预览/下载不写 localStorage。
+- **错误**：主机密钥未确认/变化显示专用说明并链接到 Servers（不在此流程提供信任按钮）；其余 SFTP 错误码映射为可读中英文文案，统一采用现有空/错误状态组件。
+- **样式**：`src/styles/files.css`（`files-`/`file-`/`sftp-`/`transfer-` 前缀），不改共享 `components.css` 既有规则。
+
 ## Do's and Don'ts
 
 ### Do:
