@@ -70,6 +70,18 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.SSHConnectTimeout != 10*time.Second || cfg.HostKeyPendingTTL != 10*time.Minute {
 		t.Errorf("SSH defaults = %v / %v", cfg.SSHConnectTimeout, cfg.HostKeyPendingTTL)
 	}
+	if cfg.TerminalHeartbeatInterval != 15*time.Second || cfg.TerminalHeartbeatTimeout != 45*time.Second ||
+		cfg.TerminalSSHKeepaliveInterval != 15*time.Second || cfg.TerminalSSHKeepaliveTimeout != 45*time.Second {
+		t.Errorf("terminal heartbeat defaults = %v / %v / %v / %v",
+			cfg.TerminalHeartbeatInterval, cfg.TerminalHeartbeatTimeout,
+			cfg.TerminalSSHKeepaliveInterval, cfg.TerminalSSHKeepaliveTimeout)
+	}
+	if cfg.TerminalReplayBytes != 2<<20 || cfg.TerminalOutputBufferBytes != 256<<10 ||
+		cfg.TerminalScrollbackLines != 5000 || cfg.TerminalMaxSessions != 16 {
+		t.Errorf("terminal buffer defaults = %d / %d / %d / %d",
+			cfg.TerminalReplayBytes, cfg.TerminalOutputBufferBytes,
+			cfg.TerminalScrollbackLines, cfg.TerminalMaxSessions)
+	}
 	wantArgon := Argon2Params{MemoryKiB: 65536, Iterations: 3, Parallelism: 2, SaltLength: 16, KeyLength: 32}
 	if cfg.Argon2 != wantArgon {
 		t.Errorf("Argon2 = %+v, want %+v", cfg.Argon2, wantArgon)
@@ -82,28 +94,36 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoadOverrides(t *testing.T) {
 	rawKey := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x11}, 32))
 	env := map[string]string{
-		"DUNLIN_ENCRYPTION_KEY":          rawKey,
-		"DUNLIN_LISTEN_ADDR":             "0.0.0.0:9000",
-		"DUNLIN_DATA_DIR":                "/var/lib/dunlin",
-		"DUNLIN_DB_PATH":                 "/var/lib/dunlin/custom.db",
-		"DUNLIN_LOG_LEVEL":               "DEBUG",
-		"DUNLIN_PUBLIC_URL":              "https://Dunlin.Example.com/",
-		"DUNLIN_TRUSTED_PROXIES":         "127.0.0.1, 10.0.0.0/8,::1",
-		"DUNLIN_COOKIE_SECURE":           "true",
-		"DUNLIN_SESSION_TTL":             "24h",
-		"DUNLIN_SETUP_TOKEN":             "setup-token-1234567890",
-		"DUNLIN_UNLOCK_ON_START":         "true",
-		"DUNLIN_SHUTDOWN_TIMEOUT":        "3s",
-		"DUNLIN_LOGIN_MAX_ATTEMPTS":      "7",
-		"DUNLIN_LOGIN_LOCK_DURATION":     "2m",
-		"DUNLIN_LOGIN_IP_MAX_FAILURES":   "9",
-		"DUNLIN_LOGIN_IP_WINDOW":         "1m",
-		"DUNLIN_LOGIN_IP_BLOCK_DURATION": "4m",
-		"DUNLIN_ARGON2_MEMORY_KIB":       "2048",
-		"DUNLIN_ARGON2_ITERATIONS":       "2",
-		"DUNLIN_ARGON2_PARALLELISM":      "1",
-		"DUNLIN_SSH_CONNECT_TIMEOUT":     "4s",
-		"DUNLIN_HOST_KEY_PENDING_TTL":    "3m",
+		"DUNLIN_ENCRYPTION_KEY":                  rawKey,
+		"DUNLIN_LISTEN_ADDR":                     "0.0.0.0:9000",
+		"DUNLIN_DATA_DIR":                        "/var/lib/dunlin",
+		"DUNLIN_DB_PATH":                         "/var/lib/dunlin/custom.db",
+		"DUNLIN_LOG_LEVEL":                       "DEBUG",
+		"DUNLIN_PUBLIC_URL":                      "https://Dunlin.Example.com/",
+		"DUNLIN_TRUSTED_PROXIES":                 "127.0.0.1, 10.0.0.0/8,::1",
+		"DUNLIN_COOKIE_SECURE":                   "true",
+		"DUNLIN_SESSION_TTL":                     "24h",
+		"DUNLIN_SETUP_TOKEN":                     "setup-token-1234567890",
+		"DUNLIN_UNLOCK_ON_START":                 "true",
+		"DUNLIN_SHUTDOWN_TIMEOUT":                "3s",
+		"DUNLIN_LOGIN_MAX_ATTEMPTS":              "7",
+		"DUNLIN_LOGIN_LOCK_DURATION":             "2m",
+		"DUNLIN_LOGIN_IP_MAX_FAILURES":           "9",
+		"DUNLIN_LOGIN_IP_WINDOW":                 "1m",
+		"DUNLIN_LOGIN_IP_BLOCK_DURATION":         "4m",
+		"DUNLIN_ARGON2_MEMORY_KIB":               "2048",
+		"DUNLIN_ARGON2_ITERATIONS":               "2",
+		"DUNLIN_ARGON2_PARALLELISM":              "1",
+		"DUNLIN_SSH_CONNECT_TIMEOUT":             "4s",
+		"DUNLIN_HOST_KEY_PENDING_TTL":            "3m",
+		"DUNLIN_TERMINAL_HEARTBEAT_INTERVAL":     "5s",
+		"DUNLIN_TERMINAL_HEARTBEAT_TIMEOUT":      "20s",
+		"DUNLIN_TERMINAL_SSH_KEEPALIVE_INTERVAL": "6s",
+		"DUNLIN_TERMINAL_SSH_KEEPALIVE_TIMEOUT":  "22s",
+		"DUNLIN_TERMINAL_REPLAY_BYTES":           "4096",
+		"DUNLIN_TERMINAL_OUTPUT_BUFFER_BYTES":    "8192",
+		"DUNLIN_TERMINAL_SCROLLBACK_LINES":       "1234",
+		"DUNLIN_TERMINAL_MAX_SESSIONS":           "7",
 	}
 	cfg, err := LoadFrom(lookup(env))
 	if err != nil {
@@ -134,6 +154,14 @@ func TestLoadOverrides(t *testing.T) {
 		{"Argon2.Parallelism", cfg.Argon2.Parallelism, uint8(1)},
 		{"SSHConnectTimeout", cfg.SSHConnectTimeout, 4 * time.Second},
 		{"HostKeyPendingTTL", cfg.HostKeyPendingTTL, 3 * time.Minute},
+		{"TerminalHeartbeatInterval", cfg.TerminalHeartbeatInterval, 5 * time.Second},
+		{"TerminalHeartbeatTimeout", cfg.TerminalHeartbeatTimeout, 20 * time.Second},
+		{"TerminalSSHKeepaliveInterval", cfg.TerminalSSHKeepaliveInterval, 6 * time.Second},
+		{"TerminalSSHKeepaliveTimeout", cfg.TerminalSSHKeepaliveTimeout, 22 * time.Second},
+		{"TerminalReplayBytes", cfg.TerminalReplayBytes, 4096},
+		{"TerminalOutputBufferBytes", cfg.TerminalOutputBufferBytes, 8192},
+		{"TerminalScrollbackLines", cfg.TerminalScrollbackLines, 1234},
+		{"TerminalMaxSessions", cfg.TerminalMaxSessions, 7},
 	}
 	for _, c := range checks {
 		if c.got != c.want {
@@ -234,6 +262,15 @@ func TestLoadInvalidValues(t *testing.T) {
 		{"DUNLIN_SSH_CONNECT_TIMEOUT", "0s", "DUNLIN_SSH_CONNECT_TIMEOUT"},
 		{"DUNLIN_SSH_CONNECT_TIMEOUT", "soon", "DUNLIN_SSH_CONNECT_TIMEOUT"},
 		{"DUNLIN_HOST_KEY_PENDING_TTL", "-1m", "DUNLIN_HOST_KEY_PENDING_TTL"},
+		{"DUNLIN_TERMINAL_HEARTBEAT_INTERVAL", "0s", "DUNLIN_TERMINAL_HEARTBEAT_INTERVAL"},
+		{"DUNLIN_TERMINAL_HEARTBEAT_TIMEOUT", "soon", "DUNLIN_TERMINAL_HEARTBEAT_TIMEOUT"},
+		{"DUNLIN_TERMINAL_SSH_KEEPALIVE_INTERVAL", "0s", "DUNLIN_TERMINAL_SSH_KEEPALIVE_INTERVAL"},
+		{"DUNLIN_TERMINAL_SSH_KEEPALIVE_TIMEOUT", "-1s", "DUNLIN_TERMINAL_SSH_KEEPALIVE_TIMEOUT"},
+		{"DUNLIN_TERMINAL_REPLAY_BYTES", "100", "DUNLIN_TERMINAL_REPLAY_BYTES"},
+		{"DUNLIN_TERMINAL_OUTPUT_BUFFER_BYTES", "0", "DUNLIN_TERMINAL_OUTPUT_BUFFER_BYTES"},
+		{"DUNLIN_TERMINAL_SCROLLBACK_LINES", "0", "DUNLIN_TERMINAL_SCROLLBACK_LINES"},
+		{"DUNLIN_TERMINAL_MAX_SESSIONS", "0", "DUNLIN_TERMINAL_MAX_SESSIONS"},
+		{"DUNLIN_TERMINAL_MAX_SESSIONS", "1001", "DUNLIN_TERMINAL_MAX_SESSIONS"},
 	}
 	for _, c := range cases {
 		t.Run(c.key+"="+c.value, func(t *testing.T) {

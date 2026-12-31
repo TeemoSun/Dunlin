@@ -1,13 +1,15 @@
 # Dunlin 后端
 
-Dunlin 的 Go 后端：自托管、单管理员的 Web 终端服务端。本目录当前完成 **BT1（后端基础与认证）** 与
-**BT2（主机、凭据与 SSH 连接）**：SQLite 持久化与迁移、环境变量配置、HTTP 安全基线、单管理员账号与安全、
-TOTP + 恢复码、登录限流/临时锁定、活跃会话管理、审计日志；主机/分组/排序/颜色/图标/备注、每主机默认终端设置、
-AES-256-GCM 加密且只写不读回的凭据、known_hosts 首次确认与变更拒绝、在线状态/延迟探测，
-以及支持密码、私钥（含口令）、跳板机/ProxyJump、SOCKS5/HTTP 出站的统一 SSH 连接服务层。
+Dunlin 的 Go 后端：自托管、单管理员的 Web 终端服务端。本目录当前完成 **BT1（后端基础与认证）**、
+**BT2（主机、凭据与 SSH 连接）** 与 **BT3（终端会话保活与 WebSocket）**：SQLite 持久化与迁移、环境变量配置、
+HTTP 安全基线、单管理员账号与安全、TOTP + 恢复码、登录限流/临时锁定、活跃会话管理、审计日志；主机/分组/排序/
+颜色/图标/备注、每主机默认终端设置、AES-256-GCM 加密且只写不读回的凭据、known_hosts 首次确认与变更拒绝、
+在线状态/延迟探测；支持密码、私钥（含口令）、跳板机/ProxyJump、SOCKS5/HTTP 出站的统一 SSH 连接服务层；
+以及服务端持有的 SSH 终端会话（断开自动挂起、重连自动接回、手动挂起/恢复、回放 + VT 快照恢复画面、
+应用层心跳与 SSH keepalive、终端 resize、大输出背压、会话列表/重命名/结束/清理、优雅退出处理）与终端 WebSocket 协议。
 
-> 当前阶段尚未包含：前端静态资源嵌入、终端 WebSocket 端点、SFTP 接口、监控采集、API Key 与 Agent API、
-> Docker/GHCR。接口清单见 [API.md](./API.md)，未实现项见本文末尾。
+> 当前阶段尚未包含：前端静态资源嵌入、SFTP 接口、监控采集、API Key 与 Agent API、Docker/GHCR。
+> 接口与 WebSocket 协议清单见 [API.md](./API.md)（终端协议在 5B 节），未实现项见本文末尾。
 
 ## 目录结构
 
@@ -29,6 +31,8 @@ backend/
 │   ├── sshconn/                # 统一 SSH 连接层：代理/跳板机/认证/主机密钥校验
 │   ├── sshtest/                # 仅供测试的进程内 SSH 服务器与 SOCKS5/HTTP 代理
 │   ├── store/                  # users/sessions/mfa_challenges/recovery_codes 数据访问
+│   ├── terminal/               # 服务端终端会话：SSH shell、VT 模拟器、回放、心跳/keepalive、WebSocket 协议
+│   ├── termstore/              # terminal_sessions 数据访问（只存元数据，不存输出/凭据）
 │   └── totp/                   # RFC 6238 TOTP（HMAC-SHA1、6 位、30 秒）
 ├── API.md                      # 当前所有 HTTP 接口
 ├── go.mod / go.sum
@@ -99,6 +103,14 @@ CGO_ENABLED=0 go build -o ./bin/dunlin ./cmd/dunlin
 | `DUNLIN_SHUTDOWN_TIMEOUT` | `10s` | 收到 SIGINT/SIGTERM 后等待在途请求完成的时间。 |
 | `DUNLIN_SSH_CONNECT_TIMEOUT` | `10s` | 一次 SSH 连接尝试的总超时（含代理、跳板机链、握手与认证）；连接测试/探测同样使用。 |
 | `DUNLIN_HOST_KEY_PENDING_TTL` | `10m` | 未信任主机密钥的确认 token 有效期；过期后需重新测试以获取新 token。 |
+| `DUNLIN_TERMINAL_HEARTBEAT_INTERVAL` | `15s` | 终端 WebSocket 应用层心跳间隔：向浏览器发送 JSON `ping` 的频率。 |
+| `DUNLIN_TERMINAL_HEARTBEAT_TIMEOUT` | `45s` | WebSocket 客户端静默超时：超过该时长未收到任何客户端消息（通常为 `pong`）即断开（关闭码 `4002`）并自动挂起会话。 |
+| `DUNLIN_TERMINAL_SSH_KEEPALIVE_INTERVAL` | `15s` | 每个存活终端会话（含已挂起）向 SSH 服务器发送 `keepalive@openssh.com` 的间隔。 |
+| `DUNLIN_TERMINAL_SSH_KEEPALIVE_TIMEOUT` | `45s` | SSH keepalive 无回复/失败的容忍时长；超时关闭 SSH 连接，会话以 `connection_lost` 结束。 |
+| `DUNLIN_TERMINAL_REPLAY_BYTES` | `2097152`（2 MiB） | 每会话原始输出回放环形缓冲上限（1024–64 MiB）；超出丢弃最旧字节，重连时 `replay_truncated=true`。 |
+| `DUNLIN_TERMINAL_OUTPUT_BUFFER_BYTES` | `262144`（256 KiB） | 每个浏览器接入的待发送队列上限（1024–16 MiB）。队列写满时 SSH 读取被阻塞形成背压；持续写满超过 5 秒则丢弃该接入并挂起会话。 |
+| `DUNLIN_TERMINAL_SCROLLBACK_LINES` | `5000` | 服务端 VT 模拟器回滚行数上限（1–100000）。 |
+| `DUNLIN_TERMINAL_MAX_SESSIONS` | `16` | 同时存活的终端会话数上限（运行中 + 已挂起，1–1000）；达到上限时创建返回 `409 too_many_sessions`。已结束记录不计入。 |
 | `DUNLIN_LOGIN_MAX_ATTEMPTS` | `5` | 管理员连续密码失败达到该次数后临时锁定账号（1–1000）。 |
 | `DUNLIN_LOGIN_LOCK_DURATION` | `15m` | 账号锁定时长；同时作为密码失败计数的时间窗口。 |
 | `DUNLIN_LOGIN_IP_MAX_FAILURES` | `20` | 同一客户端 IP 的失败凭证校验次数上限（覆盖密码登录、TOTP/恢复码、当前密码重认证），达到后临时封禁该 IP。 |
@@ -238,6 +250,85 @@ MFA challenge 5 分钟有效、最多 5 次尝试；恢复码 10 个；请求体
   `term` ≤ 64 字符；`env` 最多 64 项、值 ≤ 1024 字符、编码后 ≤ 16 KiB。`term`/`env` 供后续终端建立会话时设置。
   **`env` 属于主机配置、以明文存库**，不要在其中放置密码/密钥（主机凭据请使用凭据接口）。
 
+## 终端会话保活与 WebSocket（BT3）
+
+终端会话是**服务端持有的 SSH shell**：浏览器只是窗口。接口细节（REST 与会话对象）和完整的 WebSocket 协议
+见 [API.md 5B 节](./API.md)；这里记录实现结构与关键决定。
+
+### 状态模型与持久化
+
+- `running`：SSH shell 存活且被持有，`attached` 表示当前是否有浏览器接入（创建后、手动 `resume` 后可能暂时无接入）。
+- `suspended`：SSH shell 仍存活但已挂起。浏览器接入断开（网络中断/关标签/心跳超时/慢消费者）自动挂起；手动
+  `POST /suspend` 或浏览器 `close action=suspend` 也会挂起并主动断开当前接入。
+- `ended`：SSH shell 已结束（`user_requested` / `shell_exited` / `connection_lost` / `server_shutdown` / `server_restart`）；
+  记录保留在会话列表中，**不自动回收**，只能 `DELETE` 手动清理。运行中/已挂起会话也不自动回收（B11 不做）；
+  `DUNLIN_TERMINAL_MAX_SESSIONS` 只限制存活会话数量。
+- 任何 attach 都会把会话（重新）置为 `running` 并自动接回同一 `session id`（刷新页面/关标签后仍可接回，B4）；同一
+  会话只允许一个接入，新接入接管旧接入（旧连接关闭码 `4001`，B10 不做多标签同看）。
+- 迁移 `internal/database/migrations/0003_terminal_sessions.sql` 只持久化元数据：id、标题、主机快照
+  （名称/地址/端口/用户名/term）、大小、状态、结束原因与时间戳。**不持久化** SSH 连接、VT 屏幕、回滚、回放或任何输出，
+  也不持久化凭据。
+- 服务重启不恢复会话（B12 不做，不依赖 tmux）：启动时把仍为 `running`/`suspended` 的旧记录改写为
+  `ended` + `end_reason=server_restart`；旧 id 不可再接回，只能从列表清理。
+
+### 建立与画面恢复（回放 + VT 快照）
+
+- 创建会话：`hosts.GetHost` 取主机配置（`term`、`env` 等），再用唯一连接路径 `hosts.DialHost` 建立 SSH 连接
+  （凭据解密、代理、跳板机、逐跳 known_hosts 校验与连接测试完全一致）。随后 `RequestPty(term, rows, cols)`、
+  应用主机 `env`、`Shell()` 启动 login shell。创建失败返回稳定错误码（未信任主机密钥 `host_key_unverified`、
+  指纹变化 `host_key_mismatch`、认证失败 `auth_failed` 等，映射见 API.md 错误码表），不会创建记录。
+  终端快速连接（不保存主机）尚未接入；当前只接受已保存主机的 `host_id`。
+- SSH 输出读取协程把原始字节依次送入：服务端 VT 模拟器 → 回放环形缓冲 → 当前浏览器接入队列。VT 模拟器产生的查询回应
+  （光标位置、设备属性等）通过其输入管回写到 SSH stdin，保证远端程序拿到的终端行为一致。
+- 回放缓冲：每会话按字节有界的环形缓冲（`DUNLIN_TERMINAL_REPLAY_BYTES`，默认 2 MiB），保留最近原始输出；超出丢弃最旧
+  字节并在 `hello` 中标记 `replay_truncated`。重连时客户端先收到回放帧（`0x01`），写入 xterm 滚动历史。
+- VT 快照：每会话一个服务端 VT 状态（`charm.land/cvt` 的并发安全模拟器 + 可配置回滚行数
+  `DUNLIN_TERMINAL_SCROLLBACK_LINES`）。接入时在同一临界区内取 `hello`、回放与快照：`0x02` 快照帧是自包含的 ANSI 重绘
+  负载——备用屏幕状态、清可见屏（`\x1b[2J\x1b[H`，不清客户端回滚）、带样式的行（`\r\n` 换行）、光标位置与可见性；
+  `hello.snapshot` 另带尺寸、备用屏幕、光标与远程标题。随后才发送实时输出（`0x03`），不丢不重。
+- 终端标题（OSC 0/2）由 VT 回调转成 `title` 事件；远端 shell 的 `exit-status` 或连接断开决定 `shell_exited` /
+  `connection_lost`。
+
+### 心跳、keepalive 与背压
+
+- **应用层心跳**：WebSocket 写协程按 `DUNLIN_TERMINAL_HEARTBEAT_INTERVAL`（默认 15s）发送 JSON `ping`；读循环用看门狗
+  计时，客户端超过 `DUNLIN_TERMINAL_HEARTBEAT_TIMEOUT`（默认 45s）没有任何消息即关闭 `4002` 并自动挂起。任何客户端消息
+  （`pong`、`ping`、`resize`、`close`）都会重置计时。
+- **SSH keepalive**：每会话独立协程按 `DUNLIN_TERMINAL_SSH_KEEPALIVE_INTERVAL`（默认 15s）发送
+  `keepalive@openssh.com` 全局请求（`want_reply`），对已挂起会话同样生效；`DUNLIN_TERMINAL_SSH_KEEPALIVE_TIMEOUT`
+  （默认 45s）内无回复或请求失败 → 关闭 SSH 连接，会话 `ended` + `connection_lost`。
+- **背压**：每个接入有按字节有界的发送队列（`DUNLIN_TERMINAL_OUTPUT_BUFFER_BYTES`，默认 256 KiB；`hello`/回放/快照在
+  同一队列中先入队，容量额外包含它们）。浏览器变慢 → 队列写满 → SSH 读取协程在会话锁之外等待（不阻塞 attach/detach/
+  rename）→ SSH 通道窗口关闭，远端 shell 被背压阻塞。持续写满超过 5 秒（内部宽限期）则丢弃该接入（关闭码 `4002`，
+  `reason=slow_consumer`）并自动挂起；SSH 会话继续运行，输出继续进入 VT 与回放，重新接入可恢复。**已接入时不会静默
+  丢弃输出**；单帧写入超时 10 秒。
+- `resize` 消息调用 SSH `window-change` 并同步调整服务端 VT 尺寸（1–1000），写入会话记录。
+
+### 关闭标签、列表与优雅退出
+
+- 浏览器在关标签前可发送 `close`（`action=suspend` 保留 SSH 并挂起；`action=end` 结束 SSH）；直接断开则自动挂起。
+  关闭码与自动重连建议见 API.md 5B.4。
+- 会话列表 `GET /api/v1/terminal/sessions` 返回运行中/已挂起/已结束记录；`PUT` 重命名（含已结束记录）、`POST /end`
+  结束 SSH、`POST /suspend` / `POST /resume` 手动挂起/恢复、`DELETE` 只清理已结束记录（运行中/已挂起返回
+  `409 session_active`）。
+- **优雅退出**：`cmd/dunlin` 收到 SIGINT/SIGTERM 后并行执行 `srv.Shutdown`（停止接受新连接并等待普通请求）与
+  `App.Shutdown`（结束全部终端会话：向浏览器发 `ended(server_shutdown)` 与关闭码 `4004`、关闭 SSH、记录
+  `ended/server_shutdown`、写审计），两者共享 `DUNLIN_SHUTDOWN_TIMEOUT`，然后关闭数据库。退出期间创建/接入返回
+  `503 server_shutting_down`。被 hijack 的 WebSocket 不归 `http.Server.Shutdown` 管理，因此由终端管理器显式关闭。
+- 服务重启不恢复会话：见“状态模型与持久化”。
+
+### 新增依赖与内存
+
+| 依赖 | 许可证 | 用途 / 理由 |
+| --- | --- | --- |
+| `charm.land/cvt v1.1.0` | MIT | 服务端 VT 终端模拟器：解析 ANSI 序列、宽字符/组合字符、备用屏幕、光标/标题与滚动缓冲，并可渲染带样式的屏幕快照。是 `github.com/charmbracelet/x/vt`（已标记 deprecated）的官方后继（`charm.land` 模块路径），纯 Go、无 CGO。未选用 tmux：不依赖目标机环境，且可在服务端做确定性快照/回放（B5、B12 不做 tmux 接管）。 |
+| `github.com/coder/websocket v1.8.17` | ISC（MIT 风格） | 轻量 WebSocket 实现：支持 `http.Hijacker`（与现有 `statusWriter` 的 `Hijack`/`Unwrap` 兼容）、并发写、应用层 ping/close 码、逐帧读写上下文。相比 Gorilla（已归档）维护活跃、依赖面小。 |
+| 传递依赖 | MIT/BSD/Apache 类 | `charmbracelet/ultraviolet`、`x/ansi`、`x/term`、`colorprofile`、`clipperhouse/uax29`、`muesli/cancelreader`、`rivo/uniseg`、`xo/terminfo`、`lucasb-eyer/go-colorful`、`mattn/go-runewidth` 等，均为纯 Go 小库。 |
+
+- 每会话常驻开销：一个 VT 屏幕（`cols × rows` 单元）+ 回滚行（默认 5000 行，仅实际写入的行占用）+ 最多 2 MiB 回放缓冲 +
+  每个接入最多约 256 KiB 发送队列（外加接入瞬间的回放/快照副本，接入完成后释放）。会话元数据入库，与终端输出无关。
+- 回放/队列/回滚均可通过 `DUNLIN_TERMINAL_*` 调小以适配低内存环境；未做 J14 基准测量（见尚未实现）。
+
 ## 安全设计
 
 ### 密码与账号
@@ -269,9 +360,11 @@ MFA challenge 5 分钟有效、最多 5 次尝试；恢复码 10 个；请求体
 - 没有有效的会话 Cookie 时，登录/setup/TOTP 登录等登录前接口不要求 CSRF token，但仍受 Origin/Referer 校验约束。
   注意：如果请求携带有效会话 Cookie，则包括 `/auth/login`、`/auth/setup` 在内的所有不安全请求都要求 CSRF token。
 - 不启用 CORS；浏览器跨源请求会被 Origin 校验与 CSRF token 双重拦截。
-- **WebSocket 同源校验基础**：`internal/httpapi` 提供 `(*Server).WebSocketOriginAllowed(r)`，要求
-  WebSocket 握手必须带匹配部署源的 `Origin`（缺省或 `null` 拒绝）；本期尚无 WebSocket 路由。后续终端
-  WebSocket 处理器必须在 Upgrade 前调用它（Cookie 鉴权）；未来 API Key 鉴权的非浏览器客户端另行处理。
+- **WebSocket 同源校验（终端已接入）**：`GET /api/v1/terminal/sessions/{id}/ws` 在 Upgrade 之前调用
+  `(*Server).WebSocketOriginAllowed(r)`：握手必须带匹配部署源的 `Origin`（缺省、`null` 或不匹配一律
+  `403 origin_not_allowed`）。鉴权只用 HttpOnly 会话 Cookie（不使用 CSRF token、URL 参数或子协议）；
+  同源 `Origin` 校验用于防止跨站 WebSocket 劫持。后续 WebSocket 处理器必须沿用同样做法；未来 API Key
+  鉴权的非浏览器客户端另行处理。
 - 可信代理下的源推导：`DUNLIN_PUBLIC_URL` 优先，否则 `Host` +（TLS 或受信代理的 `X-Forwarded-Proto`）。
   代理必须保留原始 `Host`；本服务不读取 `X-Forwarded-Host`。
 
@@ -366,7 +459,9 @@ CSP 目前较严格（无内联脚本/样式）。未来嵌入前端时需保证
 - 客户端 IP 取 `X-Forwarded-For` 最右侧第一个不在受信代理列表中的地址（从右向左跳过受信代理）。
 - 若代理不设置 `X-Forwarded-For`，所有客户端会显示为代理 IP，并共享同一个 IP 限速桶。
 - 目前没有内置 TLS/ACME（J23 不做）；请由反向代理终止 TLS。
-- WebSocket 尚未实现；后续接入时反向代理需允许 `Upgrade`/`Connection` 头且不缓冲（示例见 Nginx 配置）。
+- 终端 WebSocket 已接入：反向代理必须允许 `Upgrade`/`Connection` 头、使用 HTTP/1.1 且不缓冲流式响应
+  （示例见下方 Nginx 配置）；否则握手会失败或终端输出出现延迟。WebSocket 的 `Origin` 是浏览器访问的源，
+  与 `DUNLIN_PUBLIC_URL`（或 `Host` + 协议推导）一致才允许。
 
 Nginx 最小示例：
 
@@ -377,9 +472,11 @@ location / {
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    # 终端 WebSocket 接入后需要：
+    # 终端 WebSocket（必须；同时关闭代理缓冲）：
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
+    proxy_buffering off;
+    proxy_read_timeout 3600s;
 }
 ```
 
@@ -399,6 +496,14 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
   修改密码并撤销其它会话、会话列表/撤销、TOTP 绑定/启用/登录/重放拒绝/恢复码一次性/关闭、
   challenge 次数上限、审计查询与分页、可信代理 IP/Secure Cookie/HSTS/PublicURL、
   以及“日志与数据库不出现密码/secret/恢复码/令牌”的断言。
+  终端部分（`internal/app/terminal_test.go`）通过真实 HTTP + 真实 WebSocket + 进程内 SSH echo shell 覆盖：
+   创建会话与参数校验、WebSocket 接入（`hello` + 快照 + 实时输出 + 输入回显 + resize + 应用层 ping/pong + 远程标题）、
+   异常断开自动挂起、挂起期间输出保留、重连同 `session id` 接回并验证回放/快照恢复、手动挂起/恢复、
+   `close action=suspend|end`、远端 shell 退出（`shell_exited`）、心跳超时（关闭码 `4002` 并挂起）、SSH keepalive
+   计数、最大会话数上限、会话列表状态过滤/重命名/结束/删除与审计、CSRF/Origin/未认证/未升级请求、
+   服务优雅退出（关闭码 `4004` + `server_shutdown`）、重启不恢复（旧会话 409、残留活动行启动时改为
+   `ended/server_restart`）。`internal/terminal` 单测覆盖回放环、发送队列超时/关闭、初始帧顺序与标签、
+   快照内容/光标/备用屏幕/标题、标题与尺寸校验。
   主机部分另外覆盖：主机与分组的增删改查/排序/整份替换、输入校验、跳板机环与 5 跳上限、在用跳板机禁止删除、
   凭据只写不读回与数据库密文、私钥格式/口令校验、凭据与代理密码在日志/审计/响应中不泄露、
   known_hosts 首次确认（未固定→pending token→trust→测试成功）、token 篡改与过期、密钥变化拒绝
@@ -412,6 +517,9 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
   主机密钥 ID/pending token 签名与过期、sshconn 的认证/主机密钥/代理/跳板机/超时行为。
 - 测试不访问外网（仅回环地址上的进程内服务）；`go test ./...` 在数秒到十几秒内完成。生产默认 Argon2 参数
   （64 MiB）下登录约百毫秒级，测试通过注入参数降低开销，不改生产默认。
+- `go test -race ./internal/terminal/ ./internal/app/ -run 'TestTerminal|TestSnap|TestReplay|TestOutQueue|TestBuildInitial|TestNormalize|TestViewFrom'`
+  覆盖终端并发路径（会话锁、发送队列、心跳/keepalive、WebSocket 读写协程）；受 2 核测试机资源限制，`-race` 仅用于
+  关键并发/协议路径，不默认全量运行。
 
 ## 关键决策记录
 
@@ -439,17 +547,39 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
 | 错误响应 | 稳定 `error.code` + 英文 `message`；内部错误统一 500 不泄露细节 | 前端可按 code 做 i18n；不暴露内部状态 |
 | 请求体 | 仅 JSON、1 MiB 上限、拒绝未知字段与尾随数据、要求 `Content-Type: application/json` | 减少解析歧义与 DoS 面；表单 CSRF 无法直接命中 JSON 接口 |
 | 日志 | `slog` JSON 到 stdout；不记录 body/headers/cookie/query | 结构化、可被采集；隐私与秘密安全 |
-| 依赖范围 | 仅 `modernc.org/sqlite` 与 `golang.org/x/crypto`（及其传递依赖） | 最小依赖面；许可证均为宽松许可（BSD/Apache 类，待 M5 复核） |
+| 依赖范围 | `modernc.org/sqlite`、`golang.org/x/crypto`、`charm.land/cvt`、`github.com/coder/websocket`（及其小体积传递依赖） | 最小可行依赖面；均为宽松许可（MIT/ISC/BSD/Apache 类，待 M5 复核） |
+| 终端 VT 模拟器 | `charm.land/cvt v1.1.0`（MIT） | 纯 Go；解析 ANSI/宽字符/备用屏幕/标题，可渲染带样式快照；是 deprecated 的 `charmbracelet/x/vt` 官方后继；不用 tmux（B12 不做） |
+| 终端 WebSocket 库 | `github.com/coder/websocket v1.8.17`（ISC） | 轻量、活跃维护、支持 Hijack 与并发写/关闭码；配合现有 `statusWriter` 的 `Hijack`/`Unwrap` |
+| 会话状态与持久化 | `running` / `suspended` / `ended` + `attached`；SQLite 只存元数据；启动时活动行改为 `ended/server_restart` | 浏览器只是窗口；输出/回放/VT 仅存在于内存；重启不恢复（B12），旧记录可查可清理（B11 不自动回收） |
+| 画面恢复 | 回放环形缓冲（默认 2 MiB）+ 服务端 VT 快照；同一临界区生成 `hello`/回放/快照，随后才是实时输出 | 保证三者同一时刻、不丢不重；快照不依赖客户端已有状态 |
+| 单接入与接管 | 同一会话仅一个浏览器接入；新接入接管旧接入（旧连接 `4001`），旧断开不改变会话状态 | B10 不做多标签同看；刷新/重连竞态下不误挂起 |
+| 心跳 | 应用层 JSON `ping`/`pong` 15s + 看门狗 45s；SSH keepalive 15s/45s（含挂起会话） | 穿透中间层空闲超时；SSH 失联转为 `connection_lost` |
+| 背压 | 每接入字节有界发送队列；写满时 SSH 读取阻塞（端到端背压）；持续满 5s 丢弃接入（`4002`）并挂起 | 不静默丢输出；慢浏览器不拖垮 SSH 会话与 VT 状态 |
+| 关闭标签 | 浏览器 `close` 事件 `action=suspend|end`；关闭码 4000/4001/4002/4003/4004 表达可重连性 | 把“挂起/结束 SSH”的选择显式化（B8），客户端可据关闭码决定是否退避重连 |
+| 会话清理 | 不自动回收；`DELETE` 只允许删除已结束记录，运行中/已挂起需先 `/end` | B11 明确不自动回收；避免误删仍在运行的 shell |
+| 优雅退出 | 并行执行 `srv.Shutdown` 与终端管理器结束全部会话（`server_shutdown`、`4004`、审计），再关库 | 被 hijack 的 WebSocket 不受 `http.Server.Shutdown` 管理，必须显式关闭；共享 `DUNLIN_SHUTDOWN_TIMEOUT` |
 
-## 尚未实现 / 已知限制（截至 BT2）
+## 尚未实现 / 已知限制（截至 BT3）
 
 - 前端嵌入与静态资源服务：`/` 目前返回 JSON `404 not_found`；`CSP` 已为新前端预留，但 `style-src` 可能需要复核。
-- 终端 WebSocket、SFTP、监控采集、API Key/Agent API、`/api/v1/ws` 等：尚未实现。SSH 连接层（`DialHost`/`DialQuick`）
-  已就绪并测试，后续模块必须复用它；WebSocket 目前只有同源校验辅助函数。
+- SFTP、监控采集、API Key/Agent API 等：尚未实现；后续模块必须复用 SSH 连接层（`DialHost`/`DialQuick`）。
+- 终端目前只支持**已保存主机**（`host_id`）；终端快速连接（不保存主机，A15 的终端形态）尚未接入。创建会话时若主机密钥
+  未信任或指纹变化，返回 `409 host_key_unverified` / `409 host_key_mismatch`（不返回 pending token，需先走
+  `POST /hosts/{id}/test` + `trust` 流程）。
+- 同一终端会话只允许一个浏览器接入（B10 不做多标签同看）；新连接会接管旧连接（`4001`）。不支持只读分享（B15）、
+  多人协作（B16）、广播输入（B17）、终端录制/回放文件（B14）。
+- 终端会话不做空闲回收/最长生命周期（B11 不做），也不在服务重启后恢复（B12 不做，不依赖 tmux）；重启只把残留活动记录
+  标记 `ended/server_restart`。已结束记录无自动过期，需 `DELETE` 手动清理。
+- 会话列表只保存单一结束原因与时间（B19 的退出码/结束原因时间线、命令级审计 B18 不做）；无后台任务完成或响铃通知（B20）。
+- 终端体验的前端部分（xterm.js 渲染、多标签、搜索、主题、移动端等）属于前端任务；后端只提供协议与数据。终端协议目前
+  无子协议协商、无压缩；`snapshot` 只重现屏幕与光标/标题，不重现鼠标模式、括号粘贴等终端模式（新连接的客户端会以默认
+  模式渲染，后续交互由用户操作触发）。
+- VT 模拟器 `charm.land/cvt` 是第三方库：极端/私有 ANSI 序列的解析行为以其实现为准；服务端 VT 与浏览器 xterm.js 的
+  细微渲染差异由快照 + 原始输出回放共同覆盖。
+- `internal/terminal` 的背压宽限期（5s 慢消费者）与单帧写超时（10s）是内部常量，不是环境变量。
 - 主机在线状态目前只来自按需 `POST /hosts/{id}/test` 并写入 `last_probe`，没有后台定时探测/并发探测；
   延迟是 SSH 连接建立耗时，不是 ICMP/HTTP 延迟。
-- 快速连接接口（`POST /ssh/test`）只验证连通性与主机密钥，不保存目标/凭据，也不接受 TERM/环境变量；
-  终端快速连接待终端阶段接入。
+- 快速连接接口（`POST /ssh/test`）只验证连通性与主机密钥，不保存目标/凭据，也不接受 TERM/环境变量。
 - 无主机搜索/收藏/最近使用（D3）、无 `~/.ssh/config` 导入/JSON 导出（D7）、无批量编辑/克隆（D8）、
   无凭据独立复用（D4）、无 SSH 证书/Agent 转发/端口转发（本期不做）。
 - known_hosts 只保存一个密钥/地址（以主机当前协商到的算法为准）；没有“按算法多密钥”或 hashed known_hosts；
@@ -462,7 +592,8 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
 - 用户名为单管理员、区分大小写；无多用户/角色（E12 不做）。
 - 登录前 setup 未限速（只有可选 setup token）；无限次错误 setup 尝试会持续写审计日志。
 - `internal/sshtest` 为测试辅助包，会随 `go build ./...` 编译但不链接进二进制、不参与生产运行。
-- 内存目标（J14）与基准测试尚未做；当前迁移/加密/SSH 库的常驻内存待 M5 测量。
+- 内存目标（J14）与基准测试尚未做；终端会话的每会话内存（VT + 回滚 + 回放 + 发送队列）与多会话并发待 M5 测量；
+  回放/队列/回滚/最大会话数可通过 `DUNLIN_TERMINAL_*` 调小。
 - 跨平台构建不做（J19）；Docker/GHCR 流水线留给后续任务。
 
 ## 相关文档

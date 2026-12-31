@@ -11,6 +11,7 @@ import (
 
 	"github.com/teemosun/dunlin/backend/internal/auth"
 	"github.com/teemosun/dunlin/backend/internal/hosts"
+	"github.com/teemosun/dunlin/backend/internal/terminal"
 )
 
 // maxBodyBytes caps every JSON request body.
@@ -130,6 +131,26 @@ func statusForHostCode(code string) int {
 	}
 }
 
+// statusForTerminalCode maps terminal domain error codes to HTTP statuses.
+func statusForTerminalCode(code string) int {
+	switch code {
+	case terminal.CodeValidation:
+		return http.StatusBadRequest
+	case terminal.CodeNotFound:
+		return http.StatusNotFound
+	case terminal.CodeSessionEnded, terminal.CodeSessionActive, terminal.CodeTooManySessions,
+		terminal.CodeHostKeyUnverified, terminal.CodeHostKeyMismatch, terminal.CodeCredentialMissing:
+		return http.StatusConflict
+	case terminal.CodeShuttingDown:
+		return http.StatusServiceUnavailable
+	case terminal.CodeAuthFailed, terminal.CodeConnectionFailed, terminal.CodeCredentialUnreadable,
+		terminal.CodePrivateKeyInvalid, terminal.CodePassphraseRequired:
+		return http.StatusBadGateway
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
 // writeRequestError renders an error produced by a handler. Domain errors are
 // mapped to their HTTP status; unexpected errors are logged and replaced with
 // a generic message.
@@ -149,6 +170,18 @@ func (s *Server) writeRequestError(w http.ResponseWriter, r *http.Request, err e
 			)
 		}
 		writeError(w, status, hostErr.Code, hostErr.Message)
+		return
+	}
+	var termErr *terminal.Error
+	if errors.As(err, &termErr) {
+		status := statusForTerminalCode(termErr.Code)
+		if status >= http.StatusInternalServerError {
+			s.log.Error("request failed",
+				"request_id", requestIDFrom(r.Context()),
+				"code", termErr.Code,
+			)
+		}
+		writeError(w, status, termErr.Code, termErr.Message)
 		return
 	}
 	var authErr *auth.Error

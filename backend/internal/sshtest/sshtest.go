@@ -35,22 +35,54 @@ type ServerOptions struct {
 	// ServerVersion is the SSH identification string; defaults to
 	// "SSH-2.0-DunlinTest".
 	ServerVersion string
+	// ShellHandler, when set, receives each accepted "shell" request. It runs
+	// in its own goroutine and owns reading from and writing to the shell
+	// channel; the server keeps replying to window-change and other channel
+	// requests. When nil, shell input is drained and discarded (the behavior
+	// used by connection tests).
+	ShellHandler func(*Shell)
 }
+
+// Shell is a server-side shell handed to ServerOptions.ShellHandler.
+type Shell struct {
+	ch ssh.Channel
+}
+
+// Read reads client input from the shell.
+func (s *Shell) Read(p []byte) (int, error) { return s.ch.Read(p) }
+
+// Write sends output to the client.
+func (s *Shell) Write(p []byte) (int, error) { return s.ch.Write(p) }
+
+// WriteString sends a string to the client.
+func (s *Shell) WriteString(text string) (int, error) { return s.ch.Write([]byte(text)) }
+
+// Exit sends exit-status and closes the shell channel.
+func (s *Shell) Exit(status uint32) error {
+	_, err := s.ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
+	_ = s.ch.Close()
+	return err
+}
+
+// Close closes the shell channel without sending an exit status.
+func (s *Shell) Close() error { return s.ch.Close() }
 
 // Server is an in-process SSH server that authenticates clients, accepts
 // "session" channels and forwards "direct-tcpip" channels (used for jump-host
 // tests). Subsystem requests for "sftp" are accepted so tests can verify that
 // connections obtained through the unified path are usable for SFTP.
 type Server struct {
-	ln      net.Listener
-	config  *ssh.ServerConfig
-	hostKey ssh.PublicKey
-	version []byte
-	mu      sync.Mutex
-	conns   map[net.Conn]struct{}
-	closed  bool
-	direct  atomic.Int64
-	wg      sync.WaitGroup
+	ln           net.Listener
+	config       *ssh.ServerConfig
+	shellHandler func(*Shell)
+	hostKey      ssh.PublicKey
+	version      []byte
+	mu           sync.Mutex
+	conns        map[net.Conn]struct{}
+	closed       bool
+	direct       atomic.Int64
+	keepalives   atomic.Int64
+	wg           sync.WaitGroup
 }
 
 // NewServer starts an SSH server on 127.0.0.1 with an ephemeral port.
@@ -102,11 +134,12 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		return nil, fmt.Errorf("sshtest: listen: %w", err)
 	}
 	s := &Server{
-		ln:      ln,
-		config:  cfg,
-		hostKey: signer.PublicKey(),
-		version: []byte(version),
-		conns:   make(map[net.Conn]struct{}),
+		ln:           ln,
+		config:       cfg,
+		hostKey:      signer.PublicKey(),
+		version:      []byte(version),
+		conns:        make(map[net.Conn]struct{}),
+		shellHandler: opts.ShellHandler,
 	}
 	go s.acceptLoop()
 	return s, nil
@@ -198,7 +231,7 @@ func (s *Server) handleConn(conn net.Conn) {
 		return
 	}
 	defer sshConn.Close()
-	go ssh.DiscardRequests(reqs)
+	go s.handleGlobalRequests(reqs)
 	for newChannel := range chans {
 		switch newChannel.ChannelType() {
 		case "session":
@@ -241,17 +274,51 @@ type directTCPIPPayload struct {
 	OriginPort uint32
 }
 
+// handleGlobalRequests answers connection-level requests. OpenSSH-style
+// keepalive requests are counted so tests can assert that the client sends
+// them; all requests are answered with failure (a reply still proves the
+// connection is alive, matching OpenSSH's behavior for unknown requests).
+func (s *Server) handleGlobalRequests(reqs <-chan *ssh.Request) {
+	for req := range reqs {
+		if req.Type == "keepalive@openssh.com" {
+			s.keepalives.Add(1)
+		}
+		if req.WantReply {
+			_ = req.Reply(false, nil)
+		}
+	}
+}
+
+// Keepalives returns how many keepalive@openssh.com global requests the
+// server has received.
+func (s *Server) Keepalives() int64 { return s.keepalives.Load() }
+
 func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 	defer ch.Close()
-	go io.Copy(io.Discard, ch)
+	if s.shellHandler == nil {
+		go io.Copy(io.Discard, ch)
+	}
+	shellStarted := false
 	for req := range reqs {
 		switch req.Type {
 		case "subsystem":
 			var payload struct{ Name string }
 			ok := ssh.Unmarshal(req.Payload, &payload) == nil && payload.Name == "sftp"
 			_ = req.Reply(ok, nil)
-		case "env", "pty-req", "window-change", "shell":
+		case "env", "pty-req", "window-change":
 			_ = req.Reply(true, nil)
+		case "shell":
+			ok := !shellStarted
+			_ = req.Reply(ok, nil)
+			if ok && s.shellHandler != nil {
+				shellStarted = true
+				shell := &Shell{ch: ch}
+				s.wg.Add(1)
+				go func() {
+					defer s.wg.Done()
+					s.shellHandler(shell)
+				}()
+			}
 		default:
 			_ = req.Reply(false, nil)
 		}

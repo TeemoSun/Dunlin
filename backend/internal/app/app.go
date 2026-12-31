@@ -23,6 +23,8 @@ import (
 	"github.com/teemosun/dunlin/backend/internal/secretbox"
 	"github.com/teemosun/dunlin/backend/internal/sshconn"
 	"github.com/teemosun/dunlin/backend/internal/store"
+	"github.com/teemosun/dunlin/backend/internal/terminal"
+	"github.com/teemosun/dunlin/backend/internal/termstore"
 )
 
 // Options configures the application.
@@ -35,9 +37,10 @@ type Options struct {
 
 // App holds the runtime dependencies of the process.
 type App struct {
-	handler http.Handler
-	db      *sql.DB
-	log     *slog.Logger
+	handler  http.Handler
+	db       *sql.DB
+	log      *slog.Logger
+	terminal *terminal.Manager
 }
 
 // New opens the database, applies migrations and builds the HTTP handler.
@@ -161,10 +164,38 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		return nil, fmt.Errorf("app: create host service: %w", err)
 	}
 
+	// Terminal sessions are memory-only; any row left active by a previous
+	// process is closed out as ended(server_restart) and never restored.
+	termStore := termstore.New(db)
+	if n, err := termStore.MarkActiveEnded(ctx, terminal.EndServerRestart, clock().UTC()); err != nil {
+		return nil, fmt.Errorf("app: close stale terminal sessions: %w", err)
+	} else if n > 0 {
+		logger.Info("closed stale terminal sessions from previous run", "count", n, "reason", terminal.EndServerRestart)
+	}
+	termMgr, err := terminal.New(terminal.Options{
+		Store:                termStore,
+		Hosts:                hostSvc,
+		Audit:                auditSvc,
+		Logger:               logger,
+		Now:                  clock,
+		HeartbeatInterval:    cfg.TerminalHeartbeatInterval,
+		HeartbeatTimeout:     cfg.TerminalHeartbeatTimeout,
+		SSHKeepaliveInterval: cfg.TerminalSSHKeepaliveInterval,
+		SSHKeepaliveTimeout:  cfg.TerminalSSHKeepaliveTimeout,
+		ReplayBytes:          cfg.TerminalReplayBytes,
+		OutputBufferBytes:    cfg.TerminalOutputBufferBytes,
+		ScrollbackLines:      cfg.TerminalScrollbackLines,
+		MaxSessions:          cfg.TerminalMaxSessions,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: create terminal manager: %w", err)
+	}
+
 	srv, err := httpapi.New(httpapi.Options{
 		Auth:           authSvc,
 		Audit:          auditSvc,
 		Hosts:          hostSvc,
+		Terminal:       termMgr,
 		Logger:         logger,
 		PublicURL:      cfg.PublicURL,
 		TrustedProxies: cfg.TrustedProxies,
@@ -176,7 +207,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	}
 
 	ok = true
-	return &App{handler: srv.Handler(), db: db, log: logger}, nil
+	return &App{handler: srv.Handler(), db: db, log: logger, terminal: termMgr}, nil
 }
 
 // Handler returns the HTTP handler.
@@ -184,10 +215,26 @@ func (a *App) Handler() http.Handler {
 	return a.handler
 }
 
-// Close releases the database. It is safe to call more than once.
+// Shutdown ends every live terminal session (closing its SSH shell and
+// WebSocket) with reason server_shutdown and waits for their goroutines, or
+// for ctx to expire. Sessions are not restored after a restart.
+func (a *App) Shutdown(ctx context.Context) error {
+	if a == nil || a.terminal == nil {
+		return nil
+	}
+	return a.terminal.Shutdown(ctx)
+}
+
+// Close ends any live terminal sessions, then releases the database. It is
+// safe to call more than once.
 func (a *App) Close() error {
 	if a == nil || a.db == nil {
 		return nil
+	}
+	if a.terminal != nil {
+		if err := a.terminal.Close(); err != nil {
+			a.log.Warn("closing terminal sessions failed", "error", err)
+		}
 	}
 	err := a.db.Close()
 	a.db = nil

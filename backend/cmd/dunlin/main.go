@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -87,13 +88,41 @@ func run() error {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("graceful shutdown timed out; closing connections", "error", err)
-		_ = srv.Close()
-		return fmt.Errorf("graceful shutdown: %w", err)
+	var shutdownErr error
+	var wg sync.WaitGroup
+	var httpErr, termErr error
+	// Stop accepting new connections / wait for in-flight HTTP requests, and
+	// in parallel end live terminal sessions with reason server_shutdown.
+	// Hijacked WebSocket connections are not tracked by http.Server.Shutdown,
+	// so the terminal manager closes them explicitly; sessions are not
+	// restored after a restart.
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			logger.Error("graceful shutdown timed out; closing connections", "error", err)
+			_ = srv.Close()
+			httpErr = fmt.Errorf("graceful shutdown: %w", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if err := application.Shutdown(shutdownCtx); err != nil {
+			logger.Error("terminal session shutdown failed", "error", err)
+			termErr = fmt.Errorf("terminal shutdown: %w", err)
+		}
+	}()
+	wg.Wait()
+	if httpErr != nil {
+		shutdownErr = httpErr
+	} else if termErr != nil {
+		shutdownErr = termErr
 	}
 	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("http server: %w", err)
+	}
+	if shutdownErr != nil {
+		return shutdownErr
 	}
 	logger.Info("shutdown complete")
 	return nil

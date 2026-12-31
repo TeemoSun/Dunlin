@@ -15,6 +15,7 @@ import (
 	"github.com/teemosun/dunlin/backend/internal/audit"
 	"github.com/teemosun/dunlin/backend/internal/auth"
 	"github.com/teemosun/dunlin/backend/internal/hosts"
+	"github.com/teemosun/dunlin/backend/internal/terminal"
 )
 
 // SessionCookieName is the name of the session cookie. It is HttpOnly,
@@ -23,10 +24,12 @@ const SessionCookieName = "dunlin_session"
 
 // Options configures the HTTP server.
 type Options struct {
-	Auth   *auth.Service
-	Audit  *audit.Service
-	Hosts  *hosts.Service
-	Logger *slog.Logger
+	Auth  *auth.Service
+	Audit *audit.Service
+	Hosts *hosts.Service
+	// Terminal manages server-held terminal sessions and their WebSockets.
+	Terminal *terminal.Manager
+	Logger   *slog.Logger
 
 	// PublicURL is the canonical browser-facing origin (https://host[:port]).
 	// Empty means "derive the expected origin from each request".
@@ -45,6 +48,7 @@ type Server struct {
 	auth           *auth.Service
 	audit          *audit.Service
 	hosts          *hosts.Service
+	terminal       *terminal.Manager
 	log            *slog.Logger
 	publicURL      string
 	publicScheme   string
@@ -85,6 +89,7 @@ func New(opts Options) (*Server, error) {
 		auth:           opts.Auth,
 		audit:          opts.Audit,
 		hosts:          opts.Hosts,
+		terminal:       opts.Terminal,
 		log:            logger,
 		publicURL:      publicURL,
 		publicScheme:   publicScheme,
@@ -140,6 +145,16 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/known-hosts", s.requireAuth(s.handleListKnownHosts))
 	m.HandleFunc("POST /api/v1/known-hosts/trust", s.requireAuth(s.handleTrustKnownHost))
 	m.HandleFunc("DELETE /api/v1/known-hosts/{id}", s.requireAuth(s.handleDeleteKnownHost))
+
+	m.HandleFunc("GET /api/v1/terminal/sessions", s.requireAuth(s.handleListTerminalSessions))
+	m.HandleFunc("POST /api/v1/terminal/sessions", s.requireAuth(s.handleCreateTerminalSession))
+	m.HandleFunc("GET /api/v1/terminal/sessions/{id}", s.requireAuth(s.handleGetTerminalSession))
+	m.HandleFunc("PUT /api/v1/terminal/sessions/{id}", s.requireAuth(s.handleRenameTerminalSession))
+	m.HandleFunc("DELETE /api/v1/terminal/sessions/{id}", s.requireAuth(s.handleDeleteTerminalSession))
+	m.HandleFunc("POST /api/v1/terminal/sessions/{id}/suspend", s.requireAuth(s.handleSuspendTerminalSession))
+	m.HandleFunc("POST /api/v1/terminal/sessions/{id}/resume", s.requireAuth(s.handleResumeTerminalSession))
+	m.HandleFunc("POST /api/v1/terminal/sessions/{id}/end", s.requireAuth(s.handleEndTerminalSession))
+	m.HandleFunc("GET /api/v1/terminal/sessions/{id}/ws", s.requireAuth(s.handleTerminalWS))
 
 	// API-only for now: the embedded SPA will replace this fallback in a
 	// later milestone.

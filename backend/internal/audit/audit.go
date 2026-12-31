@@ -41,6 +41,13 @@ const (
 	ActionHostGroupDeleted     = "host_group.deleted"
 	ActionKnownHostTrusted     = "known_host.trusted"
 	ActionKnownHostRemoved     = "known_host.removed"
+
+	ActionTerminalCreated   = "terminal.session.created"
+	ActionTerminalRenamed   = "terminal.session.renamed"
+	ActionTerminalSuspended = "terminal.session.suspended"
+	ActionTerminalResumed   = "terminal.session.resumed"
+	ActionTerminalEnded     = "terminal.session.ended"
+	ActionTerminalDeleted   = "terminal.session.deleted"
 )
 
 // Outcomes.

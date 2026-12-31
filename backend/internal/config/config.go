@@ -71,6 +71,35 @@ type Config struct {
 	// (returned when a server's key has not been trusted yet) stays valid.
 	HostKeyPendingTTL time.Duration
 
+	// Terminal session settings.
+
+	// TerminalHeartbeatInterval is how often the WebSocket sends an
+	// application-level ping frame to the browser.
+	TerminalHeartbeatInterval time.Duration
+	// TerminalHeartbeatTimeout is how long a WebSocket may stay silent (no
+	// pong or any other client message) before it is treated as dead and the
+	// session is suspended.
+	TerminalHeartbeatTimeout time.Duration
+	// TerminalSSHKeepaliveInterval is how often a keepalive request is sent
+	// to the SSH server for every live session, attached or suspended.
+	TerminalSSHKeepaliveInterval time.Duration
+	// TerminalSSHKeepaliveTimeout is how long a keepalive request may go
+	// unanswered before the SSH connection is considered lost.
+	TerminalSSHKeepaliveTimeout time.Duration
+	// TerminalReplayBytes bounds the raw output ring buffer replayed to a
+	// reattaching browser (older output is dropped first).
+	TerminalReplayBytes int
+	// TerminalOutputBufferBytes bounds the per-attachment outbound queue.
+	// When a browser stops reading, the SSH reader is throttled (backpressure)
+	// and, if the queue stays full for too long, the attachment is dropped
+	// and the session suspended.
+	TerminalOutputBufferBytes int
+	// TerminalScrollbackLines bounds the server-side VT scrollback buffer.
+	TerminalScrollbackLines int
+	// TerminalMaxSessions bounds the number of live (running + suspended)
+	// terminal sessions. Ended sessions are records only and do not count.
+	TerminalMaxSessions int
+
 	Argon2 Argon2Params
 }
 
@@ -78,25 +107,33 @@ type Config struct {
 // supplied through DUNLIN_ENCRYPTION_KEY.
 func Default() Config {
 	return Config{
-		ListenAddr:           "127.0.0.1:8080",
-		DataDir:              "./data",
-		DBPath:               "",
-		LogLevel:             slog.LevelInfo,
-		PublicURL:            "",
-		TrustedProxies:       nil,
-		CookieSecure:         "auto",
-		SessionTTL:           168 * time.Hour,
-		SetupToken:           "",
-		EncryptionKey:        nil,
-		UnlockOnStart:        false,
-		ShutdownTimeout:      10 * time.Second,
-		LoginMaxAttempts:     5,
-		LoginLockDuration:    15 * time.Minute,
-		LoginIPMaxFailures:   20,
-		LoginIPWindow:        15 * time.Minute,
-		LoginIPBlockDuration: 15 * time.Minute,
-		SSHConnectTimeout:    10 * time.Second,
-		HostKeyPendingTTL:    10 * time.Minute,
+		ListenAddr:                   "127.0.0.1:8080",
+		DataDir:                      "./data",
+		DBPath:                       "",
+		LogLevel:                     slog.LevelInfo,
+		PublicURL:                    "",
+		TrustedProxies:               nil,
+		CookieSecure:                 "auto",
+		SessionTTL:                   168 * time.Hour,
+		SetupToken:                   "",
+		EncryptionKey:                nil,
+		UnlockOnStart:                false,
+		ShutdownTimeout:              10 * time.Second,
+		LoginMaxAttempts:             5,
+		LoginLockDuration:            15 * time.Minute,
+		LoginIPMaxFailures:           20,
+		LoginIPWindow:                15 * time.Minute,
+		LoginIPBlockDuration:         15 * time.Minute,
+		SSHConnectTimeout:            10 * time.Second,
+		HostKeyPendingTTL:            10 * time.Minute,
+		TerminalHeartbeatInterval:    15 * time.Second,
+		TerminalHeartbeatTimeout:     45 * time.Second,
+		TerminalSSHKeepaliveInterval: 15 * time.Second,
+		TerminalSSHKeepaliveTimeout:  45 * time.Second,
+		TerminalReplayBytes:          2 << 20,
+		TerminalOutputBufferBytes:    256 << 10,
+		TerminalScrollbackLines:      5000,
+		TerminalMaxSessions:          16,
 		Argon2: Argon2Params{
 			MemoryKiB:   64 * 1024,
 			Iterations:  3,
@@ -203,6 +240,10 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		{"LOGIN_IP_BLOCK_DURATION", &cfg.LoginIPBlockDuration},
 		{"SSH_CONNECT_TIMEOUT", &cfg.SSHConnectTimeout},
 		{"HOST_KEY_PENDING_TTL", &cfg.HostKeyPendingTTL},
+		{"TERMINAL_HEARTBEAT_INTERVAL", &cfg.TerminalHeartbeatInterval},
+		{"TERMINAL_HEARTBEAT_TIMEOUT", &cfg.TerminalHeartbeatTimeout},
+		{"TERMINAL_SSH_KEEPALIVE_INTERVAL", &cfg.TerminalSSHKeepaliveInterval},
+		{"TERMINAL_SSH_KEEPALIVE_TIMEOUT", &cfg.TerminalSSHKeepaliveTimeout},
 	} {
 		if v, ok := get(d.name); ok {
 			parsed, err := time.ParseDuration(strings.TrimSpace(v))
@@ -247,6 +288,10 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 	}{
 		{"LOGIN_MAX_ATTEMPTS", &cfg.LoginMaxAttempts, 1, 1000},
 		{"LOGIN_IP_MAX_FAILURES", &cfg.LoginIPMaxFailures, 1, 1000000},
+		{"TERMINAL_REPLAY_BYTES", &cfg.TerminalReplayBytes, 1024, 64 << 20},
+		{"TERMINAL_OUTPUT_BUFFER_BYTES", &cfg.TerminalOutputBufferBytes, 1024, 16 << 20},
+		{"TERMINAL_SCROLLBACK_LINES", &cfg.TerminalScrollbackLines, 1, 100000},
+		{"TERMINAL_MAX_SESSIONS", &cfg.TerminalMaxSessions, 1, 1000},
 	} {
 		if v, ok := get(n.name); ok {
 			parsed, err := strconv.Atoi(strings.TrimSpace(v))
