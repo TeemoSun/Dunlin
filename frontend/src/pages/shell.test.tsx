@@ -13,6 +13,7 @@ function authenticatedRoutes(
     'GET /api/v1/auth/me': () => requests.me(),
     'GET /api/v1/hosts': () => requests.hosts(hosts),
     'GET /api/v1/host-groups': () => requests.groups(groups),
+    'GET /api/v1/terminal/sessions': () => requests.terminalSessions([]),
     ...overrides,
   });
 }
@@ -93,7 +94,7 @@ describe('host workspace', () => {
     authenticatedRoutes();
     const { user: actor } = renderApp('/hosts/1');
 
-    expect(await screen.findByText('Terminal arrives in a later phase')).toBeInTheDocument();
+    expect(await screen.findByText('No open sessions on atlas')).toBeInTheDocument();
     const viewSwitch = screen.getByRole('navigation', { name: 'Host views' });
     await actor.click(within(viewSwitch).getByRole('link', { name: 'Files' }));
     expect(await screen.findByText('Files arrive in a later phase')).toBeInTheDocument();

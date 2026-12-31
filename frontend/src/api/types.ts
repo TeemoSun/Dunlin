@@ -88,3 +88,42 @@ export interface HostListResponse {
 export interface HostGroupListResponse {
   groups: HostGroup[];
 }
+
+// ---------------------------------------------------------------------------
+// Terminal sessions (backend/API.md §5B.2–5B.4). Session metadata only; the
+// terminal output never leaves the WebSocket.
+// ---------------------------------------------------------------------------
+
+export type TerminalSessionState = 'running' | 'suspended' | 'ended';
+
+export interface TerminalSession {
+  id: string;
+  title: string;
+  host_id: number | null;
+  host_name: string;
+  address: string;
+  port: number;
+  username: string;
+  term: string;
+  cols: number;
+  rows: number;
+  state: TerminalSessionState;
+  end_reason?: string;
+  attached: boolean;
+  ws_url: string;
+  created_at: string;
+  updated_at: string;
+  attached_at: string | null;
+  ended_at: string | null;
+}
+
+export interface TerminalSessionListResponse {
+  sessions: TerminalSession[];
+}
+
+export interface CreateTerminalSessionInput {
+  host_id: number;
+  title?: string;
+  cols?: number;
+  rows?: number;
+}

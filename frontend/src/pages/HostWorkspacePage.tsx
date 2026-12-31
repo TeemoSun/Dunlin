@@ -11,6 +11,7 @@ import {
   hostUserAtAddress,
 } from '../hosts/presentation';
 import { useI18n } from '../i18n/I18nProvider';
+import { TerminalWorkspace } from '../terminal/TerminalWorkspace';
 import { ViewState } from './ViewState';
 
 interface HostWorkspacePageProps {
@@ -109,12 +110,16 @@ export function HostWorkspacePage({ hostId, view }: HostWorkspacePageProps) {
         </>
       }
     >
-      <ViewState
-        icon={meta.icon}
-        title={t(meta.titleKey)}
-        text={t(meta.textKey)}
-        note={t('host.placeholder.note')}
-      />
+      {view === 'terminal' ? (
+        <TerminalWorkspace host={host} hosts={hosts} />
+      ) : (
+        <ViewState
+          icon={meta.icon}
+          title={t(meta.titleKey)}
+          text={t(meta.textKey)}
+          note={t('host.placeholder.note')}
+        />
+      )}
     </AppShell>
   );
 }

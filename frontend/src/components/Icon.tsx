@@ -125,6 +125,21 @@ const ICON_PATHS = {
     </>
   ),
   dot: <circle cx="12" cy="12" r="2.4" />,
+  // Terminal phase additions (appended; own inline SVG paths).
+  keyboard: (
+    <>
+      <rect x="2.8" y="6.4" width="18.4" height="11.2" rx="1.8" />
+      <path d="M6.2 9.8h.02M9.2 9.8h.02M12.2 9.8h.02M15.2 9.8h.02M17.8 9.8h.02M8 13.9h8" />
+    </>
+  ),
+  'arrow-up': <path d="M12 19V5M6 11l6-6 6 6" />,
+  'arrow-down': <path d="M12 5v14M6 13l6 6 6-6" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="6.4" />
+      <path d="m15.8 15.8 4.2 4.2" />
+    </>
+  ),
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

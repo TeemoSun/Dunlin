@@ -12,10 +12,17 @@ const apiTarget = process.env.VITE_API_TARGET ?? 'http://127.0.0.1:8080';
 const apiProxy: ProxyOptions = {
   target: apiTarget,
   changeOrigin: true,
+  // The terminal WebSocket is proxied in development too. The backend rejects a
+  // WebSocket whose Origin is not the deployment origin, so the upgrade
+  // request's Origin is rewritten to the backend target as well.
+  ws: true,
   configure(proxy) {
     proxy.on('proxyReq', (proxyReq) => {
       proxyReq.setHeader('origin', apiTarget);
       proxyReq.setHeader('referer', `${apiTarget}/`);
+    });
+    proxy.on('proxyReqWs', (proxyReq) => {
+      proxyReq.setHeader('origin', apiTarget);
     });
   },
 };

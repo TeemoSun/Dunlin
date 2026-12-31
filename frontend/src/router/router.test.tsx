@@ -11,6 +11,7 @@ describe('history integration', () => {
       'GET /api/v1/auth/me': () => requests.me(),
       'GET /api/v1/hosts': () => requests.hosts([makeHost()]),
       'GET /api/v1/host-groups': () => requests.groups([makeGroup()]),
+      'GET /api/v1/terminal/sessions': () => requests.terminalSessions([]),
     });
     renderApp('/hosts/1');
     await screen.findByRole('heading', { name: 'atlas' });
@@ -26,7 +27,8 @@ describe('history integration', () => {
     });
 
     await waitFor(() => expect(window.location.pathname).toBe('/hosts/1'));
-    expect(await screen.findByText('Terminal arrives in a later phase')).toBeInTheDocument();
+    // The terminal view is real now; with no sessions it shows its empty state.
+    expect(await screen.findByText('No open sessions on atlas')).toBeInTheDocument();
   });
 
   it('ignores navigation targets that are not in-app paths', () => {

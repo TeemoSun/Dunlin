@@ -49,12 +49,13 @@ describe('startup routing', () => {
       'GET /api/v1/auth/me': () => requests.me(),
       'GET /api/v1/hosts': () => requests.hosts([makeHost()]),
       'GET /api/v1/host-groups': () => requests.groups([makeGroup()]),
+      'GET /api/v1/terminal/sessions': () => requests.terminalSessions([]),
     });
     renderApp('/hosts/1');
 
     expect(await screen.findByRole('heading', { name: 'atlas' })).toBeInTheDocument();
     expect(window.location.pathname).toBe('/hosts/1');
-    expect(screen.getByText('Terminal arrives in a later phase')).toBeInTheDocument();
+    expect(await screen.findByText('No open sessions on atlas')).toBeInTheDocument();
   });
 
   it('shows a retryable boot error when the server cannot be reached', async () => {
