@@ -114,6 +114,27 @@ type Actor struct {
 	IP        string
 	UserAgent string
 	RequestID string
+	// APIKeyID and APIKeyName identify an Agent API request. When APIKeyID is
+	// non-zero the actor is an API key (not the administrator): the audit
+	// actor_username becomes "api_key:<name>" and actor_user_id is null. The
+	// plaintext key is never part of the actor.
+	APIKeyID   int64
+	APIKeyName string
+}
+
+// auditIdentity returns the audit actor fields for this actor. Cookie-session
+// actors keep their administrator id and username; API key actors have a null
+// actor_user_id and the username "api_key:<name>". The plaintext key is never
+// part of the actor.
+func (a Actor) auditIdentity() (*int64, string) {
+	if a.APIKeyID != 0 {
+		return nil, "api_key:" + a.APIKeyName
+	}
+	if a.UserID != 0 {
+		id := a.UserID
+		return &id, a.Username
+	}
+	return nil, a.Username
 }
 
 // CreateInput is the POST /api/v1/terminal/sessions request body.

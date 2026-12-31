@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/teemosun/dunlin/backend/internal/apikeys"
 	"github.com/teemosun/dunlin/backend/internal/auth"
+	"github.com/teemosun/dunlin/backend/internal/commands"
 	"github.com/teemosun/dunlin/backend/internal/hostkey"
 	"github.com/teemosun/dunlin/backend/internal/hosts"
 	"github.com/teemosun/dunlin/backend/internal/monitoring"
@@ -185,6 +187,20 @@ func statusForSFTPCode(code string) int {
 	}
 }
 
+// statusForAPIKeyCode maps API key management error codes to HTTP statuses.
+func statusForAPIKeyCode(code string) int {
+	switch code {
+	case apikeys.CodeValidation:
+		return http.StatusBadRequest
+	case apikeys.CodeNotFound:
+		return http.StatusNotFound
+	case apikeys.CodeNameTaken, apikeys.CodeRevoked, apikeys.CodeLimitReached:
+		return http.StatusConflict
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
 // statusForMonitoringCode maps monitoring domain error codes to HTTP statuses.
 func statusForMonitoringCode(code string) int {
 	switch code {
@@ -242,6 +258,22 @@ func hostKeyViewForSFTP(info *hostkey.Info, trusted bool) *sftpHostKeyView {
 	}
 }
 
+// statusForCommandCode maps one-shot command error codes to HTTP statuses.
+// Connection failures reuse the terminal mapping (host_key_unverified,
+// auth_failed, ...).
+func statusForCommandCode(code string) int {
+	switch code {
+	case commands.CodeValidation:
+		return http.StatusBadRequest
+	case commands.CodeCommandFail:
+		return http.StatusBadGateway
+	case commands.CodeCanceled:
+		return http.StatusRequestTimeout
+	default:
+		return statusForTerminalCode(code)
+	}
+}
+
 // writeRequestError renders an error produced by a handler. Domain errors are
 // mapped to their HTTP status; unexpected errors are logged and replaced with
 // a generic message.
@@ -288,6 +320,31 @@ func (s *Server) writeRequestError(w http.ResponseWriter, r *http.Request, err e
 			)
 		}
 		writeError(w, status, monErr.Code, monErr.Message)
+		return
+	}
+
+	var apiKeyErr *apikeys.Error
+	if errors.As(err, &apiKeyErr) {
+		status := statusForAPIKeyCode(apiKeyErr.Code)
+		if status >= http.StatusInternalServerError {
+			s.log.Error("request failed",
+				"request_id", requestIDFrom(r.Context()),
+				"code", apiKeyErr.Code,
+			)
+		}
+		writeError(w, status, apiKeyErr.Code, apiKeyErr.Message)
+		return
+	}
+	var cmdErr *commands.Error
+	if errors.As(err, &cmdErr) {
+		status := statusForCommandCode(cmdErr.Code)
+		if status >= http.StatusInternalServerError {
+			s.log.Error("request failed",
+				"request_id", requestIDFrom(r.Context()),
+				"code", cmdErr.Code,
+			)
+		}
+		writeError(w, status, cmdErr.Code, cmdErr.Message)
 		return
 	}
 	var termErr *terminal.Error

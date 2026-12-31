@@ -67,20 +67,25 @@ func newMonitoringSSHServer(t *testing.T, output *atomic.Value, handler func(cmd
 	srv, err := sshtest.NewServer(sshtest.ServerOptions{
 		Username: "deploy",
 		Password: "ssh-pass-123",
-		ExecHandler: func(cmd string, stdin io.Reader) ([]byte, uint32) {
+		ExecHandler: func(ex *sshtest.Exec, cmd string) {
 			// The collector runs "sh -s" with the script on stdin; consume it
 			// like a real shell would.
-			_, _ = io.Copy(io.Discard, stdin)
+			_, _ = io.Copy(io.Discard, ex)
 			if handler != nil {
 				out, status := handler(cmd)
-				return []byte(out), status
+				_, _ = ex.WriteString(out)
+				_ = ex.Exit(status)
+				return
 			}
 			if output != nil {
 				if s, ok := output.Load().(string); ok {
-					return []byte(s), 0
+					_, _ = ex.WriteString(s)
+					_ = ex.Exit(0)
+					return
 				}
 			}
-			return []byte(monitoringOutput), 0
+			_, _ = ex.WriteString(monitoringOutput)
+			_ = ex.Exit(0)
 		},
 	})
 	if err != nil {

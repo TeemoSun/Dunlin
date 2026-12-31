@@ -35,6 +35,12 @@ type Actor struct {
 	IP        string
 	UserAgent string
 	RequestID string
+	// APIKeyID and APIKeyName identify an Agent API request. When APIKeyID is
+	// non-zero the actor is an API key (not the administrator): the audit
+	// actor_username becomes "api_key:<name>" and actor_user_id is null. The
+	// plaintext key is never part of the actor.
+	APIKeyID   int64
+	APIKeyName string
 }
 
 // Service implements host configuration, credential storage, known-host trust
@@ -92,10 +98,22 @@ func (s *Service) currentTime() time.Time {
 func (s *Service) recordAudit(
 	ctx context.Context, actor Actor, action, targetType, targetID string, details map[string]any,
 ) {
-	actorID := actor.UserID
+	var actorIDPtr *int64
+	if actor.APIKeyID == 0 {
+		actorID := actor.UserID
+		actorIDPtr = &actorID
+	}
+	actorUsername := actor.Username
+	if actor.APIKeyID != 0 {
+		actorUsername = "api_key:" + actor.APIKeyName
+		if details == nil {
+			details = map[string]any{}
+		}
+		details["api_key_id"] = actor.APIKeyID
+	}
 	ev := audit.Event{
-		ActorUserID:   &actorID,
-		ActorUsername: actor.Username,
+		ActorUserID:   actorIDPtr,
+		ActorUsername: actorUsername,
 		Action:        action,
 		Outcome:       audit.OutcomeSuccess,
 		IP:            actor.IP,

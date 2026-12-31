@@ -12,8 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/teemosun/dunlin/backend/internal/apikeys"
 	"github.com/teemosun/dunlin/backend/internal/audit"
 	"github.com/teemosun/dunlin/backend/internal/auth"
+	"github.com/teemosun/dunlin/backend/internal/commands"
 	"github.com/teemosun/dunlin/backend/internal/hosts"
 	"github.com/teemosun/dunlin/backend/internal/monitoring"
 	"github.com/teemosun/dunlin/backend/internal/sftp"
@@ -36,7 +38,11 @@ type Options struct {
 	// Monitoring serves the stored host metrics and collection status (read
 	// only; the collector itself runs inside the app).
 	Monitoring *monitoring.Manager
-	Logger     *slog.Logger
+	// APIKeys manages Agent API keys (management API and Bearer auth).
+	APIKeys *apikeys.Service
+	// Commands runs one-shot SSH commands for the Agent API.
+	Commands *commands.Service
+	Logger   *slog.Logger
 
 	// PublicURL is the canonical browser-facing origin (https://host[:port]).
 	// Empty means "derive the expected origin from each request".
@@ -58,6 +64,8 @@ type Server struct {
 	terminal       *terminal.Manager
 	sftp           *sftp.Service
 	monitoring     *monitoring.Manager
+	apiKeys        *apikeys.Service
+	commands       *commands.Service
 	log            *slog.Logger
 	publicURL      string
 	publicScheme   string
@@ -101,6 +109,8 @@ func New(opts Options) (*Server, error) {
 		terminal:       opts.Terminal,
 		sftp:           opts.SFTP,
 		monitoring:     opts.Monitoring,
+		apiKeys:        opts.APIKeys,
+		commands:       opts.Commands,
 		log:            logger,
 		publicURL:      publicURL,
 		publicScheme:   publicScheme,
@@ -137,6 +147,12 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/auth/totp/disable", s.requireAuth(s.handleTOTPDisable))
 
 	m.HandleFunc("GET /api/v1/audit-logs", s.requireAuth(s.handleAuditLogs))
+
+	m.HandleFunc("GET /api/v1/api-keys", s.requireAuth(s.handleListAPIKeys))
+	m.HandleFunc("POST /api/v1/api-keys", s.requireAuth(s.handleCreateAPIKey))
+	m.HandleFunc("GET /api/v1/api-keys/{id}", s.requireAuth(s.handleGetAPIKey))
+	m.HandleFunc("PUT /api/v1/api-keys/{id}", s.requireAuth(s.handleUpdateAPIKey))
+	m.HandleFunc("POST /api/v1/api-keys/{id}/revoke", s.requireAuth(s.handleRevokeAPIKey))
 
 	m.HandleFunc("GET /api/v1/hosts", s.requireAuth(s.handleListHosts))
 	m.HandleFunc("POST /api/v1/hosts", s.requireAuth(s.handleCreateHost))
@@ -185,6 +201,45 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/hosts/{id}/monitoring/history", s.requireAuth(s.handleMonitoringHistory))
 	m.HandleFunc("GET /api/v1/hosts/{id}/monitoring/latest", s.requireAuth(s.handleMonitoringLatest))
 	m.HandleFunc("GET /api/v1/hosts/{id}/monitoring/processes", s.requireAuth(s.handleMonitoringProcesses))
+
+	// Agent API: exclusively authenticated with an API key bearer token.
+	// Every endpoint requires its own permission; the WebSocket additionally
+	// needs both sessions and terminal_io. Management endpoints above are
+	// cookie-only and never accept a bearer token.
+	m.HandleFunc("GET /api/v1/agent/hosts", s.agentAuth(apikeys.PermHosts, s.handleAgentListHosts))
+	m.HandleFunc("POST /api/v1/agent/hosts", s.agentAuth(apikeys.PermHosts, s.handleAgentCreateHost))
+	m.HandleFunc("GET /api/v1/agent/hosts/{id}", s.agentAuth(apikeys.PermHosts, s.handleAgentGetHost))
+	m.HandleFunc("PUT /api/v1/agent/hosts/{id}", s.agentAuth(apikeys.PermHosts, s.handleAgentUpdateHost))
+	m.HandleFunc("DELETE /api/v1/agent/hosts/{id}", s.agentAuth(apikeys.PermHosts, s.handleAgentDeleteHost))
+	m.HandleFunc("PUT /api/v1/agent/hosts/{id}/credential", s.agentAuth(apikeys.PermHosts, s.handleAgentSetHostCredential))
+	m.HandleFunc("DELETE /api/v1/agent/hosts/{id}/credential", s.agentAuth(apikeys.PermHosts, s.handleAgentRemoveHostCredential))
+	m.HandleFunc("PUT /api/v1/agent/hosts/{id}/proxy-credential", s.agentAuth(apikeys.PermHosts, s.handleAgentSetHostProxyCredential))
+	m.HandleFunc("DELETE /api/v1/agent/hosts/{id}/proxy-credential", s.agentAuth(apikeys.PermHosts, s.handleAgentRemoveHostProxyCredential))
+	m.HandleFunc("POST /api/v1/agent/hosts/{id}/test", s.agentAuth(apikeys.PermHosts, s.handleAgentTestHost))
+	m.HandleFunc("GET /api/v1/agent/host-groups", s.agentAuth(apikeys.PermHosts, s.handleAgentListHostGroups))
+	m.HandleFunc("POST /api/v1/agent/host-groups", s.agentAuth(apikeys.PermHosts, s.handleAgentCreateHostGroup))
+	m.HandleFunc("PUT /api/v1/agent/host-groups/{id}", s.agentAuth(apikeys.PermHosts, s.handleAgentUpdateHostGroup))
+	m.HandleFunc("DELETE /api/v1/agent/host-groups/{id}", s.agentAuth(apikeys.PermHosts, s.handleAgentDeleteHostGroup))
+	m.HandleFunc("GET /api/v1/agent/known-hosts", s.agentAuth(apikeys.PermHosts, s.handleAgentListKnownHosts))
+	m.HandleFunc("POST /api/v1/agent/known-hosts/trust", s.agentAuth(apikeys.PermHosts, s.handleAgentTrustKnownHost))
+	m.HandleFunc("DELETE /api/v1/agent/known-hosts/{id}", s.agentAuth(apikeys.PermHosts, s.handleAgentDeleteKnownHost))
+
+	m.HandleFunc("GET /api/v1/agent/terminal/sessions", s.agentAuth(apikeys.PermSessions, s.handleAgentListTerminalSessions))
+	m.HandleFunc("POST /api/v1/agent/terminal/sessions", s.agentAuth(apikeys.PermSessions, s.handleAgentCreateTerminalSession))
+	m.HandleFunc("GET /api/v1/agent/terminal/sessions/{id}", s.agentAuth(apikeys.PermSessions, s.handleAgentGetTerminalSession))
+	m.HandleFunc("PUT /api/v1/agent/terminal/sessions/{id}", s.agentAuth(apikeys.PermSessions, s.handleAgentRenameTerminalSession))
+	m.HandleFunc("POST /api/v1/agent/terminal/sessions/{id}/suspend", s.agentAuth(apikeys.PermSessions, s.handleAgentSuspendTerminalSession))
+	m.HandleFunc("POST /api/v1/agent/terminal/sessions/{id}/resume", s.agentAuth(apikeys.PermSessions, s.handleAgentResumeTerminalSession))
+	m.HandleFunc("POST /api/v1/agent/terminal/sessions/{id}/end", s.agentAuth(apikeys.PermSessions, s.handleAgentEndTerminalSession))
+	m.HandleFunc("DELETE /api/v1/agent/terminal/sessions/{id}", s.agentAuth(apikeys.PermSessions, s.handleAgentDeleteTerminalSession))
+	// Attaching requires both sessions (attach resumes the session and marks
+	// it attached) and terminal_io (input/output/resize). The agentAuth wrapper
+	// is applied twice to require both permissions.
+	m.HandleFunc("GET /api/v1/agent/terminal/sessions/{id}/ws",
+		s.agentAuthAll([]string{apikeys.PermSessions, apikeys.PermTerminalIO}, s.handleAgentTerminalWS))
+
+	m.HandleFunc("POST /api/v1/agent/commands", s.agentAuth(apikeys.PermCommands, s.handleAgentCommand))
+	m.HandleFunc("GET /api/v1/agent/audit-logs", s.agentAuth(apikeys.PermAudit, s.handleAgentAuditLogs))
 
 	// API-only for now: the embedded SPA will replace this fallback in a
 	// later milestone.

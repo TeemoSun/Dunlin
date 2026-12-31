@@ -1,9 +1,7 @@
 package httpapi
 
 import (
-	"fmt"
 	"net/http"
-	"strconv"
 
 	"github.com/teemosun/dunlin/backend/internal/audit"
 	"github.com/teemosun/dunlin/backend/internal/auth"
@@ -12,45 +10,20 @@ import (
 // handleAuditLogs returns audit entries newest first.
 //
 // Query parameters: limit (1..200, default 50), before (entry id cursor),
-// action (exact action name) and outcome (success|failure).
+// action (exact action name), outcome (success|failure), since and until
+// (RFC 3339 timestamps; since inclusive, until exclusive).
 func (s *Server) handleAuditLogs(w http.ResponseWriter, r *http.Request, _ *auth.Principal) {
-	q := r.URL.Query()
-	filter := audit.Filter{}
+	s.serveAuditLogs(w, r)
+}
 
-	effectiveLimit := audit.DefaultLimit
-	if v := q.Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > audit.MaxLimit {
-			writeError(w, http.StatusBadRequest, "validation_error",
-				fmt.Sprintf("limit must be an integer between 1 and %d.", audit.MaxLimit))
-			return
-		}
-		filter.Limit = n
-		effectiveLimit = n
+// serveAuditLogs implements the shared audit query for the Web management API
+// and the Agent API (same parameters and response shape).
+func (s *Server) serveAuditLogs(w http.ResponseWriter, r *http.Request) {
+	filter, effectiveLimit, err := parseAuditFilter(r)
+	if err != nil {
+		s.writeRequestError(w, r, err)
+		return
 	}
-	if v := q.Get("before"); v != "" {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || n < 1 {
-			writeError(w, http.StatusBadRequest, "validation_error", "before must be a positive audit entry id.")
-			return
-		}
-		filter.BeforeID = n
-	}
-	if v := q.Get("action"); v != "" {
-		if len(v) > 128 {
-			writeError(w, http.StatusBadRequest, "validation_error", "action is too long.")
-			return
-		}
-		filter.Action = v
-	}
-	if v := q.Get("outcome"); v != "" {
-		if v != audit.OutcomeSuccess && v != audit.OutcomeFailure {
-			writeError(w, http.StatusBadRequest, "validation_error", "outcome must be success or failure.")
-			return
-		}
-		filter.Outcome = v
-	}
-
 	entries, err := s.audit.Query(r.Context(), filter)
 	if err != nil {
 		s.writeRequestError(w, r, err)
