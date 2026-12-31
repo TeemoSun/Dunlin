@@ -125,6 +125,7 @@ const ICON_PATHS = {
     </>
   ),
   dot: <circle cx="12" cy="12" r="2.4" />,
+  'chevron-right': <path d="m9.5 6.5 5.5 5.5-5.5 5.5" />,
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

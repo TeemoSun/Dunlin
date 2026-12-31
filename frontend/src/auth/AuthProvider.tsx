@@ -43,6 +43,12 @@ export interface AuthValue {
   verifyMfa: (code: string) => Promise<void>;
   clearMfa: () => void;
   logout: () => Promise<void>;
+  /**
+   * Re-reads `/auth/me` and adopts the returned user/session/CSRF token. Used
+   * after account security changes (password, TOTP) so the shell reflects the
+   * new server-side state without a reload.
+   */
+  refreshSession: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthValue | null>(null);
@@ -201,6 +207,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMfa(null);
   }, []);
 
+  const refreshSession = useCallback(async () => {
+    try {
+      const session = await getMe();
+      if (!mountedRef.current) return;
+      adoptSession(session);
+    } catch (error) {
+      if (!mountedRef.current) throw error;
+      if (error instanceof ApiError && error.status === 401) {
+        clearSessionState();
+        setCsrfState(null);
+        setMfa(null);
+        setState({ status: 'unauthenticated' });
+      }
+      throw error;
+    }
+  }, [adoptSession]);
+
   const logout = useCallback(async () => {
     try {
       await logoutRequest();
@@ -229,8 +252,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       verifyMfa,
       clearMfa,
       logout,
+      refreshSession,
     }),
-    [state, csrfToken, mfa, retryBoot, setup, login, verifyMfa, clearMfa, logout],
+    [state, csrfToken, mfa, retryBoot, setup, login, verifyMfa, clearMfa, logout, refreshSession],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

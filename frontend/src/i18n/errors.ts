@@ -35,6 +35,24 @@ const MAPPED_CODES = [
   'network_error',
   'internal_error',
   'not_found',
+  'invalid_current_password',
+  'totp_already_enabled',
+  'totp_not_enabled',
+  'totp_not_setup',
+  'host_key_token_invalid',
+  'host_key_unverified',
+  'host_key_mismatch',
+  'host_in_use',
+  'group_name_taken',
+  'api_key_name_taken',
+  'api_key_revoked',
+  'api_key_limit_reached',
+  'credential_missing',
+  'credential_unreadable',
+  'private_key_invalid',
+  'private_key_passphrase_required',
+  'auth_failed',
+  'connection_failed',
 ] as const;
 
 type MappedCodeName = (typeof MAPPED_CODES)[number];
@@ -55,6 +73,24 @@ const CODE_ICONS: Record<MappedCodeName, IconName> = {
   network_error: 'warn',
   internal_error: 'warn',
   not_found: 'info',
+  invalid_current_password: 'lock',
+  totp_already_enabled: 'info',
+  totp_not_enabled: 'info',
+  totp_not_setup: 'clock',
+  host_key_token_invalid: 'clock',
+  host_key_unverified: 'lock',
+  host_key_mismatch: 'warn',
+  host_in_use: 'warn',
+  group_name_taken: 'warn',
+  api_key_name_taken: 'warn',
+  api_key_revoked: 'info',
+  api_key_limit_reached: 'warn',
+  credential_missing: 'warn',
+  credential_unreadable: 'warn',
+  private_key_invalid: 'warn',
+  private_key_passphrase_required: 'warn',
+  auth_failed: 'warn',
+  connection_failed: 'warn',
 };
 
 const CODE_MESSAGE_KEYS: Record<
@@ -120,6 +156,78 @@ const CODE_MESSAGE_KEYS: Record<
   not_found: {
     title: 'error.not_found.title',
     text: 'error.not_found.text',
+  },
+  invalid_current_password: {
+    title: 'error.invalid_current_password.title',
+    text: 'error.invalid_current_password.text',
+  },
+  totp_already_enabled: {
+    title: 'error.totp_already_enabled.title',
+    text: 'error.totp_already_enabled.text',
+  },
+  totp_not_enabled: {
+    title: 'error.totp_not_enabled.title',
+    text: 'error.totp_not_enabled.text',
+  },
+  totp_not_setup: {
+    title: 'error.totp_not_setup.title',
+    text: 'error.totp_not_setup.text',
+  },
+  host_key_token_invalid: {
+    title: 'error.host_key_token_invalid.title',
+    text: 'error.host_key_token_invalid.text',
+  },
+  host_key_unverified: {
+    title: 'error.host_key_unverified.title',
+    text: 'error.host_key_unverified.text',
+  },
+  host_key_mismatch: {
+    title: 'error.host_key_mismatch.title',
+    text: 'error.host_key_mismatch.text',
+  },
+  host_in_use: {
+    title: 'error.host_in_use.title',
+    text: 'error.host_in_use.text',
+  },
+  group_name_taken: {
+    title: 'error.group_name_taken.title',
+    text: 'error.group_name_taken.text',
+  },
+  api_key_name_taken: {
+    title: 'error.api_key_name_taken.title',
+    text: 'error.api_key_name_taken.text',
+  },
+  api_key_revoked: {
+    title: 'error.api_key_revoked.title',
+    text: 'error.api_key_revoked.text',
+  },
+  api_key_limit_reached: {
+    title: 'error.api_key_limit_reached.title',
+    text: 'error.api_key_limit_reached.text',
+  },
+  credential_missing: {
+    title: 'error.credential_missing.title',
+    text: 'error.credential_missing.text',
+  },
+  credential_unreadable: {
+    title: 'error.credential_unreadable.title',
+    text: 'error.credential_unreadable.text',
+  },
+  private_key_invalid: {
+    title: 'error.private_key_invalid.title',
+    text: 'error.private_key_invalid.text',
+  },
+  private_key_passphrase_required: {
+    title: 'error.private_key_passphrase_required.title',
+    text: 'error.private_key_passphrase_required.text',
+  },
+  auth_failed: {
+    title: 'error.auth_failed.title',
+    text: 'error.auth_failed.text',
+  },
+  connection_failed: {
+    title: 'error.connection_failed.title',
+    text: 'error.connection_failed.text',
   },
 };
 

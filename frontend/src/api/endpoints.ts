@@ -1,10 +1,28 @@
 import { apiRequest } from './client';
 import type {
+  ApiKey,
+  ApiKeyCreateInput,
+  ApiKeyCreateResponse,
+  ApiKeyListResponse,
+  AuditListResponse,
+  AuditQuery,
   AuthSession,
+  AuthSessionsResponse,
   AuthStatus,
+  ChangePasswordResponse,
+  Host,
+  HostCredentialInput,
+  HostGroup,
+  HostGroupInput,
   HostGroupListResponse,
+  HostInput,
   HostListResponse,
   LoginResponse,
+  TestResult,
+  TotpEnableResponse,
+  TotpSetupResponse,
+  TrustHostKeyInput,
+  TrustHostKeyResponse,
 } from './types';
 
 export function getAuthStatus(): Promise<AuthStatus> {
@@ -57,4 +75,140 @@ export function listHosts(): Promise<HostListResponse> {
 
 export function listHostGroups(): Promise<HostGroupListResponse> {
   return apiRequest<HostGroupListResponse>('/host-groups');
+}
+
+/* ---------------------------------------------------------------------------
+ * Management endpoints (hosts / groups / credentials / known_hosts, API keys,
+ * audit, account security). Paths, methods and payloads follow backend/API.md.
+ * ------------------------------------------------------------------------- */
+
+export function getHost(id: number): Promise<Host> {
+  return apiRequest<Host>(`/hosts/${id}`);
+}
+
+export function createHost(input: HostInput): Promise<Host> {
+  return apiRequest<Host>('/hosts', { method: 'POST', body: input });
+}
+
+export function updateHost(id: number, input: HostInput): Promise<Host> {
+  return apiRequest<Host>(`/hosts/${id}`, { method: 'PUT', body: input });
+}
+
+export function deleteHost(id: number): Promise<void> {
+  return apiRequest<void>(`/hosts/${id}`, { method: 'DELETE' });
+}
+
+export function putHostCredential(id: number, input: HostCredentialInput): Promise<Host> {
+  return apiRequest<Host>(`/hosts/${id}/credential`, { method: 'PUT', body: input });
+}
+
+export function deleteHostCredential(id: number): Promise<Host> {
+  return apiRequest<Host>(`/hosts/${id}/credential`, { method: 'DELETE' });
+}
+
+export function putHostProxyCredential(id: number, password: string): Promise<Host> {
+  return apiRequest<Host>(`/hosts/${id}/proxy-credential`, { method: 'PUT', body: { password } });
+}
+
+export function deleteHostProxyCredential(id: number): Promise<Host> {
+  return apiRequest<Host>(`/hosts/${id}/proxy-credential`, { method: 'DELETE' });
+}
+
+export function testHost(id: number): Promise<TestResult> {
+  return apiRequest<TestResult>(`/hosts/${id}/test`, { method: 'POST' });
+}
+
+export function trustHostKey(token: string): Promise<TrustHostKeyResponse> {
+  return apiRequest<TrustHostKeyResponse>('/known-hosts/trust', {
+    method: 'POST',
+    body: { token } satisfies TrustHostKeyInput,
+  });
+}
+
+export function deleteKnownHost(id: number): Promise<void> {
+  return apiRequest<void>(`/known-hosts/${id}`, { method: 'DELETE' });
+}
+
+export function createHostGroup(input: HostGroupInput): Promise<HostGroup> {
+  return apiRequest<HostGroup>('/host-groups', { method: 'POST', body: input });
+}
+
+export function updateHostGroup(id: number, input: HostGroupInput): Promise<HostGroup> {
+  return apiRequest<HostGroup>(`/host-groups/${id}`, { method: 'PUT', body: input });
+}
+
+export function deleteHostGroup(id: number): Promise<void> {
+  return apiRequest<void>(`/host-groups/${id}`, { method: 'DELETE' });
+}
+
+export function listApiKeys(): Promise<ApiKeyListResponse> {
+  return apiRequest<ApiKeyListResponse>('/api-keys');
+}
+
+export function createApiKey(input: ApiKeyCreateInput): Promise<ApiKeyCreateResponse> {
+  return apiRequest<ApiKeyCreateResponse>('/api-keys', { method: 'POST', body: input });
+}
+
+export function updateApiKey(
+  id: number,
+  input: ApiKeyCreateInput,
+): Promise<{ api_key: ApiKey }> {
+  return apiRequest<{ api_key: ApiKey }>(`/api-keys/${id}`, { method: 'PUT', body: input });
+}
+
+export function revokeApiKey(id: number): Promise<{ api_key: ApiKey }> {
+  return apiRequest<{ api_key: ApiKey }>(`/api-keys/${id}/revoke`, { method: 'POST' });
+}
+
+export function listAuditEvents(query: AuditQuery = {}): Promise<AuditListResponse> {
+  const params = new URLSearchParams();
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  if (query.before !== undefined) params.set('before', String(query.before));
+  if (query.action !== undefined && query.action !== '') params.set('action', query.action);
+  if (query.outcome !== undefined) params.set('outcome', query.outcome);
+  if (query.since !== undefined) params.set('since', query.since);
+  if (query.until !== undefined) params.set('until', query.until);
+  const search = params.toString();
+  return apiRequest<AuditListResponse>(`/audit-logs${search ? `?${search}` : ''}`);
+}
+
+export function changePassword(input: {
+  current_password: string;
+  new_password: string;
+}): Promise<ChangePasswordResponse> {
+  return apiRequest<ChangePasswordResponse>('/auth/password', { method: 'POST', body: input });
+}
+
+export function listAuthSessions(): Promise<AuthSessionsResponse> {
+  return apiRequest<AuthSessionsResponse>('/auth/sessions');
+}
+
+export function revokeAuthSession(id: string): Promise<void> {
+  return apiRequest<void>(`/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function setupTotp(password: string): Promise<TotpSetupResponse> {
+  return apiRequest<TotpSetupResponse>('/auth/totp/setup', { method: 'POST', body: { password } });
+}
+
+export function enableTotp(input: {
+  password: string;
+  code: string;
+}): Promise<TotpEnableResponse> {
+  // A wrong code is a 401 `invalid_code`, not a lost session: interpret it in
+  // the form and only drop the session for `unauthenticated`.
+  return apiRequest<TotpEnableResponse>('/auth/totp/enable', {
+    method: 'POST',
+    body: input,
+    unauthorized: 'ignore',
+  });
+}
+
+export function disableTotp(input: { password: string; code: string }): Promise<void> {
+  // Same as enable: `invalid_code` (401) must keep the dialog and its fields.
+  return apiRequest<void>('/auth/totp/disable', {
+    method: 'POST',
+    body: input,
+    unauthorized: 'ignore',
+  });
 }

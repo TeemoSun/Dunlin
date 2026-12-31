@@ -15,7 +15,13 @@ export type HostsState =
   | { status: 'ready'; hosts: Host[]; groups: HostGroup[] }
   | { status: 'error'; hosts: Host[]; groups: HostGroup[]; error: unknown };
 
-export type HostsValue = HostsState & { reload: () => void };
+export type HostsValue = HostsState & {
+  reload: () => void;
+  /** Replace the in-memory host list after a mutation, keeping the rail in sync. */
+  setHosts: (hosts: Host[]) => void;
+  /** Replace the in-memory group list after a mutation. */
+  setGroups: (groups: HostGroup[]) => void;
+};
 
 const HostsContext = createContext<HostsValue | null>(null);
 
@@ -55,7 +61,18 @@ export function HostsProvider({ children }: { children: ReactNode }) {
 
   const reload = useCallback(() => setNonce((value) => value + 1), []);
 
-  const value = useMemo<HostsValue>(() => ({ ...state, reload }), [state, reload]);
+  const setHosts = useCallback((hosts: Host[]) => {
+    setState((previous) => ({ ...previous, status: 'ready', hosts }));
+  }, []);
+
+  const setGroups = useCallback((groups: HostGroup[]) => {
+    setState((previous) => ({ ...previous, status: 'ready', groups }));
+  }, []);
+
+  const value = useMemo<HostsValue>(
+    () => ({ ...state, reload, setHosts, setGroups }),
+    [state, reload, setHosts, setGroups],
+  );
 
   return <HostsContext.Provider value={value}>{children}</HostsContext.Provider>;
 }
