@@ -53,6 +53,23 @@ const MAPPED_CODES = [
   'private_key_passphrase_required',
   'auth_failed',
   'connection_failed',
+  'permission_denied',
+  'no_such_file',
+  'file_exists',
+  'is_directory',
+  'not_directory',
+  'directory_not_empty',
+  'recursive_required',
+  'path_not_allowed',
+  'file_too_large',
+  'too_many_files',
+  'not_previewable',
+  'not_supported',
+  'too_many_sftp_requests',
+  'sftp_timeout',
+  'remote_failure',
+  'remote_io_error',
+  'invalid_range',
 ] as const;
 
 type MappedCodeName = (typeof MAPPED_CODES)[number];
@@ -91,6 +108,23 @@ const CODE_ICONS: Record<MappedCodeName, IconName> = {
   private_key_passphrase_required: 'warn',
   auth_failed: 'warn',
   connection_failed: 'warn',
+  permission_denied: 'lock',
+  no_such_file: 'info',
+  file_exists: 'warn',
+  is_directory: 'info',
+  not_directory: 'info',
+  directory_not_empty: 'info',
+  recursive_required: 'warn',
+  path_not_allowed: 'lock',
+  file_too_large: 'warn',
+  too_many_files: 'warn',
+  not_previewable: 'info',
+  not_supported: 'warn',
+  too_many_sftp_requests: 'clock',
+  sftp_timeout: 'clock',
+  remote_failure: 'warn',
+  remote_io_error: 'warn',
+  invalid_range: 'warn',
 };
 
 const CODE_MESSAGE_KEYS: Record<
@@ -229,6 +263,74 @@ const CODE_MESSAGE_KEYS: Record<
     title: 'error.connection_failed.title',
     text: 'error.connection_failed.text',
   },
+  permission_denied: {
+    title: 'error.permission_denied.title',
+    text: 'error.permission_denied.text',
+  },
+  no_such_file: {
+    title: 'error.no_such_file.title',
+    text: 'error.no_such_file.text',
+  },
+  file_exists: {
+    title: 'error.file_exists.title',
+    text: 'error.file_exists.text',
+  },
+  is_directory: {
+    title: 'error.is_directory.title',
+    text: 'error.is_directory.text',
+  },
+  not_directory: {
+    title: 'error.not_directory.title',
+    text: 'error.not_directory.text',
+  },
+  directory_not_empty: {
+    title: 'error.directory_not_empty.title',
+    text: 'error.directory_not_empty.text',
+  },
+  recursive_required: {
+    title: 'error.recursive_required.title',
+    text: 'error.recursive_required.text',
+  },
+  path_not_allowed: {
+    title: 'error.path_not_allowed.title',
+    text: 'error.path_not_allowed.text',
+  },
+  file_too_large: {
+    title: 'error.file_too_large.title',
+    text: 'error.file_too_large.text',
+  },
+  too_many_files: {
+    title: 'error.too_many_files.title',
+    text: 'error.too_many_files.text',
+  },
+  not_previewable: {
+    title: 'error.not_previewable.title',
+    text: 'error.not_previewable.text',
+  },
+  not_supported: {
+    title: 'error.not_supported.title',
+    text: 'error.not_supported.text',
+  },
+  too_many_sftp_requests: {
+    title: 'error.too_many_sftp_requests.title',
+    text: 'error.too_many_sftp_requests.text',
+  },
+  sftp_timeout: {
+    title: 'error.sftp_timeout.title',
+    text: 'error.sftp_timeout.text',
+  },
+  remote_failure: {
+    title: 'error.remote_failure.title',
+    text: 'error.remote_failure.text',
+  },
+  remote_io_error: {
+    title: 'error.remote_io_error.title',
+    text: 'error.remote_io_error.text',
+  },
+  invalid_range: {
+    title: 'error.invalid_range.title',
+    text: 'error.invalid_range.text',
+  },
 };
 
 function isMappedCode(code: string): code is MappedCodeName {
@@ -254,7 +356,9 @@ export function errorCopy(error: unknown, t: TFunction, lang: Lang): ErrorCopy {
     const wait =
       error.code === 'account_locked' || error.code === 'rate_limited'
         ? formatWait(error.retryAfter ?? 60, lang)
-        : '';
+        : error.code === 'too_many_sftp_requests'
+          ? formatWait(error.retryAfter ?? 1, lang)
+          : '';
     return {
       title: t(keys.title),
       text: t(keys.text, { wait }),

@@ -262,3 +262,60 @@ export interface TotpEnableResponse {
   recovery_codes: string[];
   recovery_codes_remaining: number;
 }
+
+/* ---------------------------------------------------------------------------
+ * SFTP (Files view). Shapes follow backend/API.md §5C exactly.
+ * ------------------------------------------------------------------------- */
+
+export type SftpEntryType = 'file' | 'directory' | 'symlink' | 'other';
+
+/** One remote directory entry (`Entry` in API.md §5C.1). */
+export interface SftpEntry {
+  name: string;
+  path: string;
+  type: SftpEntryType;
+  size: number;
+  /** Four-digit octal permission string such as `0644`. */
+  mode: string;
+  modified_at: string;
+  /** Only present for symlinks when the server allows readlink. */
+  link_target?: string;
+}
+
+export interface SftpListResponse {
+  path: string;
+  parent: string;
+  home: string;
+  entries: SftpEntry[];
+  truncated: boolean;
+}
+
+export interface SftpUploadResult {
+  path: string;
+  entry: SftpEntry;
+  overwritten: boolean;
+}
+
+export interface SftpDeleteResult {
+  deleted: number;
+}
+
+export type SftpPreviewKind = 'text' | 'image' | 'pdf' | 'binary';
+
+/** Manifest returned by `GET .../preview` (API.md §5C.7). */
+export interface SftpPreview {
+  path: string;
+  name: string;
+  type: SftpEntryType;
+  kind: SftpPreviewKind;
+  previewable: boolean;
+  mime: string;
+  size: number;
+  modified_at: string;
+  content_url?: string;
+  /** Plain text for `kind=text`; never markup. HTML/SVG arrive here as text. */
+  text?: string;
+  truncated?: boolean;
+  /** `too_large`, `binary`, `not_text` (API.md §5C.7). */
+  reason?: string;
+}

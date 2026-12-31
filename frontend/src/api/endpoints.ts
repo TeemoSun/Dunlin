@@ -18,6 +18,10 @@ import type {
   HostInput,
   HostListResponse,
   LoginResponse,
+  SftpDeleteResult,
+  SftpEntry,
+  SftpListResponse,
+  SftpPreview,
   TestResult,
   TotpEnableResponse,
   TotpSetupResponse,
@@ -211,4 +215,80 @@ export function disableTotp(input: { password: string; code: string }): Promise<
     body: input,
     unauthorized: 'ignore',
   });
+}
+
+/* ---------------------------------------------------------------------------
+ * SFTP endpoints (API.md §5C.2–5C.7). JSON operations go through apiRequest so
+ * they share CSRF, 401 handling and error-envelope parsing. Streams (upload,
+ * raw download, zip) live in `api/sftp.ts`.
+ * ------------------------------------------------------------------------- */
+function sftpBase(hostId: number): string {
+  return `/sftp/hosts/${hostId}`;
+}
+
+/** `path` is optional; omitted/empty means the host's home directory. */
+function sftpListPath(path?: string): string {
+  if (path === undefined || path === '') return '';
+  return `?path=${encodeURIComponent(path)}`;
+}
+
+export function listSftpDirectory(hostId: number, path?: string): Promise<SftpListResponse> {
+  return apiRequest<SftpListResponse>(`${sftpBase(hostId)}/list${sftpListPath(path)}`);
+}
+
+export function mkdirSftp(hostId: number, path: string): Promise<SftpEntry> {
+  return apiRequest<SftpEntry>(`${sftpBase(hostId)}/mkdir`, {
+    method: 'POST',
+    body: { path },
+  });
+}
+
+export function renameSftp(hostId: number, path: string, newName: string): Promise<SftpEntry> {
+  return apiRequest<SftpEntry>(`${sftpBase(hostId)}/rename`, {
+    method: 'POST',
+    body: { path, new_name: newName },
+  });
+}
+
+export function copySftp(
+  hostId: number,
+  from: string,
+  to: string,
+  recursive: boolean,
+): Promise<SftpEntry> {
+  return apiRequest<SftpEntry>(`${sftpBase(hostId)}/copy`, {
+    method: 'POST',
+    body: { from, to, recursive },
+  });
+}
+
+export function moveSftp(hostId: number, from: string, to: string): Promise<SftpEntry> {
+  return apiRequest<SftpEntry>(`${sftpBase(hostId)}/move`, {
+    method: 'POST',
+    body: { from, to },
+  });
+}
+
+export function deleteSftp(
+  hostId: number,
+  paths: string[],
+  recursive: boolean,
+): Promise<SftpDeleteResult> {
+  return apiRequest<SftpDeleteResult>(`${sftpBase(hostId)}/delete`, {
+    method: 'POST',
+    body: { paths, recursive },
+  });
+}
+
+export function chmodSftp(hostId: number, path: string, mode: string): Promise<SftpEntry> {
+  return apiRequest<SftpEntry>(`${sftpBase(hostId)}/chmod`, {
+    method: 'POST',
+    body: { path, mode },
+  });
+}
+
+export function getSftpPreview(hostId: number, path: string): Promise<SftpPreview> {
+  return apiRequest<SftpPreview>(
+    `${sftpBase(hostId)}/preview?path=${encodeURIComponent(path)}`,
+  );
 }

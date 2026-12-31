@@ -15,9 +15,12 @@ write-only credentials, jump hosts, proxies, connection tests, host-key
 confirmation and recovery), **API keys** (one-time secrets, per-key
 permissions, revocation), **Audit log** (server-side filters, cursor paging,
 event detail), and **Settings** (password change, TOTP enrollment with QR and
-one-time recovery codes, active sessions, account facts). Terminal, SFTP and
-monitoring views remain explicit placeholders for later phases and say so on
-screen.
+one-time recovery codes, active sessions, account facts). The Files view (this
+worktree) is now a real SFTP workbench: browse, select, create/rename/copy/
+move/delete/chmod, upload (files, folders, drag-and-drop), single-file
+download with pause/resume, multi-select streamed zip, a client-driven transfer
+queue, and read-only previews. Terminal and monitoring views remain explicit
+placeholders for later phases and say so on screen.
 
 Visual authority is [`../DESIGN.md`](../DESIGN.md); the approved static comp is
 [`../design/demo/`](../design/demo/). Tokens, fonts, the notched-ring mark and
@@ -178,7 +181,8 @@ The remembered post-login target is kept in memory only and consumed once
 | Route | Status |
 | --- | --- |
 | `/setup`, `/login`, `/totp` | Implemented against the real API |
-| `/hosts/:id`, `/hosts/:id/files`, `/hosts/:id/monitor` | Shell implemented; each view is an explicit “arrives in a later phase” placeholder with no fake data |
+| `/hosts/:id/files` | Implemented: browse, select, F4 operations, upload, download/resume, zip, client-driven transfer queue, previews, host-key error guidance |
+| `/hosts/:id`, `/hosts/:id/monitor` | Shell implemented; each view is an explicit “arrives in a later phase” placeholder with no fake data |
 | `/servers` | Implemented: host list with groups/status/latency, create/edit/delete, groups dialog, write-only credentials, jump host/proxy, env vars, connection test, host-key trust and mismatch handling, Forget host key |
 | `/keys` | Implemented: list, create with one-time secret dialog, edit name/permissions, revoke; revoked keys stay listed read-only |
 | `/audit` | Implemented: real list, action/outcome filters, cursor pagination, expandable detail, empty/error states |
@@ -310,6 +314,142 @@ the API; nothing is invented by the UI.
 - `AuthProvider` gained `refreshSession()` (re-read `/auth/me` after account
   changes); `HostsProvider` gained `setHosts`/`setGroups` for immediate list
   updates after mutations, and `reload()` for a consistent refresh.
+
+## Files (SFTP) view (this phase)
+
+`/hosts/:id/files` is the real SFTP workbench, against the API in
+[`../backend/API.md`](../backend/API.md) §5C. Components live in
+`src/pages/host/FilesWorkspace.tsx` plus `src/pages/host/files/`; pure logic
+is in `src/lib/sftp.ts`, `src/lib/transferQueue.ts`, `src/lib/sftpUpload.ts`
+and `src/lib/download.ts`; the
+streaming transports are in `src/api/sftp.ts`; styles are in
+`src/styles/files.css` (imported once at the end of `main.tsx`).
+
+### Browsing
+
+- Opening the view lists the host's home directory with no `path` query
+  (`GET /api/v1/sftp/hosts/{id}/list`); later navigations pass `path`, always
+  URL-encoded (`encodeURIComponent`). Every request opens its own SSH
+  connection, so the view re-lists after each mutation and on Refresh.
+- Breadcrumbs from the host name and the absolute `path` returned by the
+  server (`host / srv / backups`); the `home` field drives the Home button.
+  The current folder, the previous folder (when a navigation fails) and the
+  re-listing after a mutation all go through the same `load` call.
+- Columns: Name, Size, Modified, and a per-row Actions menu. Folders show an
+  em dash for size; names are mono in the details pane and use the list
+  font in the table. The default sort is the server's name-ascending order
+  (kept as-is, no locale collation); Name/Size/Modified headers offer a
+  stable client-side sort. Nothing the API does not return is displayed.
+- States: a loading row, the dashed empty-folder state with Upload and New
+  folder actions, a permission-denied/error state with Retry and Home, the
+  `truncated=true` notice, and a dedicated host-key state: `host_key_unverified`
+  and `host_key_mismatch` show the required next step and a link to
+  `/servers` (no trust button here; the Servers Test flow is the only path to
+  confirm/forget a key). Unknown codes fall back to the server message.
+- Rows support click-to-select (Ctrl/Cmd toggles), a checkbox column with a
+  select-all header (indeterminate when partial), a toolbar selected count
+  with Clear selection, double-click to enter a folder / preview a file, and
+  a per-row menu for Preview, Download, Rename, Copy to…, Move to…,
+  Permissions and Delete. The Details pane mirrors the selected file and
+  hides file-only actions (Preview, Download) for folders.
+
+### File operations (F4)
+
+- New folder (`POST .../mkdir`), Rename (`.../rename` with `new_name`),
+  Copy to… (`.../copy` with `recursive`), Move to… (`.../move`), Delete
+  (`.../delete` with a `paths` array and `recursive`) and Permissions
+  (`.../chmod`) each use a focused `Dialog` that keeps the typed input on
+  failure and shows the localized cause beside it.
+- Client validation covers only obvious cases (empty name, `/` or `\` in a
+  name, name > 255 bytes, non-absolute destination, destination equal to or
+  inside a folder source, and 3–4 octal digits in 0000–0777); the server
+  remains authoritative. Deleting folders sends `recursive: true` and the
+  dialog states that folder contents are removed recursively; deleting files
+  sends `recursive: false`. After a successful mutation the folder is listed
+  again; Rename/Copy/Move select the resulting entry, Delete clears the
+  selection.
+
+### Upload (F2)
+
+- `Upload files` opens `<input type="file" multiple>`; `Upload folder` opens a
+  second input with `webkitdirectory`. Both target the current folder:
+  each file is sent as one raw `application/octet-stream` POST to
+  `/upload?path=<current>/<file>` (no multipart, no JSON wrapper).
+- Folder uploads enumerate `webkitRelativePath`, create each missing
+  directory shallowest-first with `mkdir` (a `file_exists` reply is treated
+  as success), then queue every file. A folder drop uses
+  `webkitGetAsEntry()` recursively and falls back to `DataTransfer.files`
+  when the entry API is unavailable. Dragging files over the table shows a
+  restrained drop overlay; the drop is ignored outside a loaded folder.
+- Upload progress comes from `XMLHttpRequest.upload` (`withCredentials =
+  true`, CSRF header from the shared in-memory token); Cancel aborts the XHR
+  (the server cancels the request and removes its temporary part file).
+  `409 file_exists` puts the item in the Failed state with explicit
+  Overwrite and retry / Skip actions — the retry sends `overwrite=true`.
+  `422 not_supported` (server lacks atomic rename) and `413 file_too_large`
+  map to readable copy; the item stays for removal. There is no resumable
+  upload (API §5C.4): every retry starts from the beginning and the card
+  says so.
+
+### Download (F3)
+
+- **Single file**: a streaming `fetch` (`GET /download?path=`) with
+  `credentials: 'same-origin'`; bytes accumulate as chunks in memory until a
+  `Blob` is saved through an object URL and `<a download>`. Pause aborts the
+  fetch while keeping the chunks and the ETag; Resume sends
+  `Range: bytes=<received>-` with `If-Range: <ETag>`. A `206` appends, a `200`
+  discards the partial bytes and restarts (with a "file changed" notice), and
+  a `416 invalid_range` restarts from zero once with a notice.
+- **Memory bound**: above **128 MiB** (`MAX_IN_MEMORY_DOWNLOAD_BYTES`) — or
+  when `Content-Length` is absent and the received bytes cross the same
+  limit — the partial stream is dropped and the same URL is handed to the
+  browser's own downloader. That path shows no progress and cannot pause or
+  resume, and the card says so (`fallback`). A browser without a readable
+  response stream takes the same fallback, as does any `stream_unsupported`
+  outcome. In other words, pause/resume is real only for single-file downloads
+  that fit the in-memory bound; large files are downloaded by the browser
+  directly. A File System Access API (`showSaveFilePicker`) writer was not
+  implemented.
+- **Multi-file / folder zip**: `POST /download/zip` with JSON `{paths}` and
+  CSRF; the streamed response has no `Content-Length` and
+  `Accept-Ranges: none`, so progress is shown as bytes received and the queue
+  card states plainly that the zip **cannot be resumed** — Start again
+  re-downloads the whole selection. `X-Dunlin-Zip-Files` / `-Bytes` and the
+  `Content-Disposition` filename are read when present. Cancel aborts the
+  request; a failure keeps the item for retry. A folder selected alone is
+  zipped (a single-file download is never attempted for a directory).
+
+### Transfer queue (F8)
+
+- Client-only state in `useFileTransfers`: `queued / active / paused /
+  failed / interrupted / done`, with at most **2** concurrent transfers
+  (`TRANSFER_CONCURRENCY`); the rest wait. Entries carry name, destination
+  (upload folder or "to this computer"), progress bar, bytes, percentage and a
+  computed rate; the Transfers tab count reflects the queue.
+- Retry policy: a `429 too_many_sftp_requests` re-queues after
+  `Retry-After` (clamped 1–60 s) at most twice (`MAX_RETRIES_429`), showing
+  the wait; a `416 invalid_range` restarts a single download once
+  (`MAX_RANGE_RESETS`); network errors/timeouts become `interrupted` and can
+  be retried; hard API failures (`permission_denied`, `file_too_large`, …)
+  become `failed` with localized cause and next step. Paused downloads free
+  their slot; Resume requeues from the kept offset.
+- Leaving Files (or unmounting the hook) aborts every active request; the
+  queue is cleared and a notice is shown when the host changes. Nothing is
+  persisted: a refresh loses the queue, matching the server's stateless
+  design. The queue never uploads to the server.
+
+### Preview (F6)
+
+- `GET .../preview?path=` returns a manifest. `kind=text` renders the string
+  as React text in a `<pre>` (HTML/SVG/XML are text; nothing is parsed,
+  `innerHTML`/`dangerouslySetInnerHTML`/`srcdoc` are not used anywhere in
+  this view); `truncated=true` shows a notice. `kind=image` uses
+  `<img src={content_url}>`; `kind=pdf` uses `<iframe src={content_url}>` on
+  the response that carries `Content-Security-Policy: default-src 'none';
+  sandbox`; `binary`/non-previewable shows the reason
+  (`too_large`/`binary`/`not_text`) plus the Download action. Both content
+  responses are same-origin; the dialog closes on Escape/backdrop and restores
+  focus through the shared `Dialog`. No preview content is cached or stored.
 
 ## Theme, language and self-hosted assets
 
@@ -477,14 +617,43 @@ backend is required. Covered:
   status refresh), rejected enable code keeping the QR, malformed code, disable
   with confirmation and error retention, active sessions list/current marker/
   revoke, session load error with refresh, account facts.
+- `src/lib/sftp.test.ts` — remote path joining/parent/breadcrumbs, byte/size
+  formatting, octal mode rendering, name/mode validation, stable sorting,
+  Content-Disposition parsing, zip naming, the queue model (summary, percent,
+  tones, retry clamp, Content-Range), and folder-upload directory planning.
+- `src/api/sftp.test.ts` — upload/download/zip URLs with special characters
+  (`#`, `?`, spaces), upload XHR (raw octet-stream body, CSRF, credentials,
+  progress, 409/413/422/429/401, network failure, abort), streaming download
+  headers (Range / If-Range on resume, absent at zero), 416/429 mapping, zip
+  JSON + CSRF, network failure, chunk reading and abort.
+- `src/pages/host/files/files.test.tsx` — home listing with name/size/modified
+  /folders, folder navigation and breadcrumbs, refresh, empty folder,
+  truncated notice, permission-denied retry, host_key_unverified/mismatch
+  guidance with the `/servers` link and no trust action, selection + details
+  (folders without file-only actions), select all/clear, mkdir/rename/delete
+  (recursive for folders, not for files)/copy/move/chmod request bodies and
+  refresh, validation and API errors keeping the dialog input, HTML preview as
+  plain text (nothing parsed or executed), truncated warning, image `<img>`
+  content_url, PDF sandboxed iframe without `srcdoc`, binary explanation,
+  upload via file/folder inputs (mkdir hierarchy, `file_exists` treated as
+  success), upload failure handling, download and zip through the queue, and
+  the 409 overwrite prompt.
+- `src/pages/host/files/transferQueue.test.tsx` — concurrency (2 at a time),
+  XHR progress, overwrite retry, 413/422 mapping, 429 retry-after with bounded
+  attempts, cancel = abort, download pause/resume with Range/If-Range, 200
+  restart, 416 restart-once, the in-memory-limit browser fallback, zip
+  non-resumable + Start again, too_many_files, download retry from a kept
+  offset, host-switch clearing, unmount aborting active transfers.
+- `src/api/endpoints.test.ts` gained SFTP wrappers (list path encoding, each
+  file operation's method/body, CSRF on writes and not on reads).
 
 ## Current scope and limitations
 
 Implemented: scaffold, design system and base components, API client, auth
 lifecycle (setup / login / MFA / logout / session restore / guards), app shell
-with real host list, three-way theme, bilingual copy, responsive shell, and the
+with real host list, three-way theme, bilingual copy, responsive shell, the
 four management pages above (Servers, API keys, Audit log, Settings security),
-with tests and this README.
+and the Files (SFTP) view above, with tests and this README.
 
 Known limitations / not implemented in this phase:
 
@@ -507,8 +676,23 @@ Known limitations / not implemented in this phase:
   remaining count (unlike the static demo).
 - Revoking the **current** session is not offered in Settings (sign-out is the
   explicit way out), matching the API's “current clears the cookie” behavior.
-- The **session drawer / terminal tabs**, Terminal, Files and Monitor views are
-  still labelled placeholders from the previous phase.
+- The **session drawer / terminal tabs**, Terminal and Monitor views are still
+  labelled placeholders from the previous phase.
+- **Files view limits**: the transfer queue is in-memory only (refresh or
+  leaving the view aborts active transfers; the server keeps no transfer
+  state); uploads have no resume; multi-file zips cannot resume; single-file
+  pause/resume only applies within the 128 MiB in-memory bound (larger files
+  and browsers without a readable response body are handed to the browser's
+  own downloader with progress/pause/resume unavailable). The queue starts at
+  most two transfers at a time. `showSaveFilePicker` direct-to-disk writing was
+  not implemented. File operations are per-row or per-selection from the
+  Details pane; the row menu offers the same actions for single entries.
+- **No drag-to-terminal / uploads to a subfolder chosen separately**: uploads
+  always target the folder currently open; folder uploads recreate their
+  relative hierarchy beneath it.
+- **Preview**: binary files are not previewed; HTML/SVG are text only; PDF
+  preview uses an iframe whose response carries the sandbox CSP. No file
+  content is cached.
 - Accessibility is baseline (labels, focus, dialog Escape/trap/restore), not a
   dedicated audit; PWA/native/WebGL/custom themes/additional languages remain
   out of scope.
@@ -523,7 +707,7 @@ dark and light, English and Chinese:
 - login `/login` dark/light/mobile (unauthenticated), setup `/setup`;
 - Servers dark (desktop) and mobile light;
 - Settings light and dark;
-- Files placeholder, 404 page.
+- Files view states, 404 page.
 
 Findings acted on: removed a duplicate logout control from the rail (sign-out is
 in Settings only) and removed the theme-mode text next to the topbar icon to
@@ -561,6 +745,31 @@ note; ordered mobile dialog actions Cancel-first; surfaced “Never used” and
 
 Screenshots were for inspection only and are not committed. `impeccable detect`
 over `frontend/src` reported 0 findings.
+
+### Files view check (this phase)
+
+Against the real backend (temporary port 18093, temporary data directory,
+random `DUNLIN_ENCRYPTION_KEY`) plus a temporary user-mode `sshd` on localhost
+with a temporary ed25519 key, through the Vite dev server, driven with
+headless Chrome over CDP at 1440×900 and 390×844, dark and light, English and
+Chinese:
+
+- Home listing with real remote entries (folders, files, sizes, times,
+  sorting), breadcrumb navigation, folder enter via double-click, row click
+  selection, Details pane, row action menu, download (single file and
+  multi-select zip) and upload through the toolbar; the queue showed
+  `Done` with byte counts; the zip card stated it cannot be resumed.
+  For the automated check, the file was saved through the browser's normal
+  download path (`a[download]` with an object URL).
+- Empty folder state, HTML preview as text (script tag not executed:
+  `window.__pwned` stayed undefined), truncated preview of a 280 kB log at the
+  server's 256 KiB limit, and the `host_key_unverified` state with the
+  Open Servers link (a second temporary sshd gave an untrusted key).
+- Light and dark themes, Chinese and English; `documentElement.scrollWidth ===
+  clientWidth` at 390px on the Files layout.
+- The temporary sshd, data directory, Vite, backend and Chrome profile were
+  removed afterwards; screenshots were for inspection only and are not
+  committed. `impeccable detect` over `frontend/src` reported 0 findings.
 
 ## Dependencies
 
