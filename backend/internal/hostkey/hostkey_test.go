@@ -119,10 +119,11 @@ func TestTokenTamperingAndWrongKey(t *testing.T) {
 	}
 
 	tampered := []byte(token)
-	if tampered[len(tampered)-1] == 'A' {
-		tampered[len(tampered)-1] = 'B'
+	// Mutate the signed payload, not just padding bits in the base64 signature.
+	if tampered[0] == 'A' {
+		tampered[0] = 'B'
 	} else {
-		tampered[len(tampered)-1] = 'A'
+		tampered[0] = 'A'
 	}
 	if _, err := signer.Verify(string(tampered), now); err == nil {
 		t.Error("tampered token accepted")
