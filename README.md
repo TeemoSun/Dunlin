@@ -5,15 +5,43 @@
 **轻量、稳定、会话可接回的自托管 Web 终端**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3fb950)](./LICENSE)
-![Status](https://img.shields.io/badge/status-requirements%20planning-6b7280)
+![Status](https://img.shields.io/badge/status-early%20development-6b7280)
 
 </div>
 
 ---
 
-> **项目状态**：需求规划阶段，尚未开始实现。功能范围与交付分期见 `docs/`。
+> **项目状态**：需求规划已完成，已进入实现阶段。后端已完成认证、主机与 SSH 连接层，终端会话与 WebSocket 进行中；前端目前只有 Tideline 风格的静态 HTML Demo，正式 React 前端尚未开始。范围决策见 [`docs/feature-decisions.md`](./docs/feature-decisions.md)。
 
 Dunlin 是一个面向个人 / 小型自托管场景的 Web 终端。核心理念是：**浏览器只是终端窗口，SSH 会话由服务端持有**。刷新页面、切换网络、关闭标签页或短暂断网后，重新打开仍可接回原来的会话与终端画面。
+
+## 当前进度
+
+| 部分 | 状态 |
+| --- | --- |
+| 需求规划、范围审查、交付分期 | 已完成，见 [`docs/`](./docs/) |
+| 后端：认证、SQLite、TOTP、审计、主机 / 凭据 / SSH 连接 | 已完成，见 [`backend/`](./backend/) |
+| 后端：终端会话保活 / WebSocket | 进行中 |
+| 后端：SFTP、监控采集、Agent API | 待开始 |
+| 前端：Tideline 界面 Demo | 已有首版，见 [`design/demo/`](./design/demo/)；登录 / 初始化 / TOTP 等界面待补 |
+| 前端：正式 React 实现 | 待开始（先补界面设计并写 `DESIGN.md`） |
+| Docker 镜像 / GHCR 分发 | 待开始 |
+
+## 界面 Demo
+
+前端目前有一个纯静态的 HTML/CSS/JS 风格 Demo，覆盖终端、文件、监控、服务器管理、API Key、审计日志、设置等界面。所有主机、指标和文件数据都是合成示例；部分表单与按钮仍是视觉占位。
+
+```bash
+cd design/demo
+python3 -m http.server 4173
+# http://localhost:4173/
+# http://localhost:4173/?page=servers   （服务器管理）
+# http://localhost:4173/?view=monitor   （监控页）
+```
+
+Demo 的视觉方向是 **Tideline（潮位站 / 现场记录）**。入口与参数说明见 [`design/demo/README.md`](./design/demo/README.md)。
+
+![Dunlin terminal demo](design/demo/preview/terminal-dark.png)
 
 ## 目标
 
@@ -22,7 +50,7 @@ Dunlin 是一个面向个人 / 小型自托管场景的 Web 终端。核心理�
 - **功能够用**：主机与凭据管理、多标签终端、SFTP 文件管理、主机监控采集，以及供 Agent 使用的 API。
 - **自托管**：个人使用、单管理员登录，支持 TOTP、审计日志与反向代理部署。
 
-## 计划中的 v1
+## v1 目标范围
 
 - SSH：密码 / 私钥认证、主机指纹校验、跳板机、SOCKS5/HTTP 代理、快速连接
 - 终端：服务端会话保活、断线重连与画面恢复、多标签、搜索、复制粘贴、主题、移动端支持
@@ -39,6 +67,32 @@ Dunlin 是一个面向个人 / 小型自托管场景的 Web 终端。核心理�
 - [功能范围决策记录](./docs/feature-decisions.md)
 - [需求范围审查](./docs/scope-review.md)
 - [v1 交付分期](./docs/delivery-plan.md)
+- [产品上下文](./PRODUCT.md)
+- [开发约定](./AGENTS.md)
+- [后端说明](./backend/README.md) · [后端 API](./backend/API.md)
+- [界面 Demo 说明](./design/demo/README.md)
+
+## 仓库结构
+
+```text
+backend/          Go 后端：认证、主机、SSH 连接层、终端会话（进行中）
+design/demo/      Tideline 静态界面 Demo、字体与预览图
+docs/             需求、决策、审查与交付分期
+PRODUCT.md        产品上下文
+AGENTS.md         项目开发约定
+README.md         本文件
+```
+
+## 本地开发
+
+```bash
+cd backend
+export DUNLIN_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+go test -count=1 ./...
+go run ./cmd/dunlin
+```
+
+后端默认监听 `127.0.0.1:8080`，全部配置通过 `DUNLIN_*` 环境变量注入，详见 [`backend/README.md`](./backend/README.md)。协作与提交约定见 [`AGENTS.md`](./AGENTS.md)。
 
 ## 许可证
 
