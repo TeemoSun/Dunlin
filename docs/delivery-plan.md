@@ -2,7 +2,7 @@
 
 > 依据：`docs/feature-decisions.md`、`docs/scope-review.md`
 > 口径：所有功能仍属于本期 v1，本文件只定义交付顺序与阶段出口，不删功能。
-> 当前状态：需求规划阶段，未开始编码；界面设计由用户稍后进行。
+> 当前状态：实现进行中。详见 `README.md` 的进度表与 `backend/README.md`。
 
 ## M0. 需求与设计收口
 
