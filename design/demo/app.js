@@ -42,7 +42,7 @@
   }
 
   modeButtons.forEach(function (button) {
-    button.addEventListener("click", function () { setMode(button.dataset.mode); });
+    button.addEventListener("click", function () { showHost(button.dataset.mode); });
   });
 
   var tabs = Array.prototype.slice.call(document.querySelectorAll("[data-session]"));
@@ -67,7 +67,7 @@
   var requestedView = params.get("view");
   var requestedSession = params.get("session");
 
-  if (requestedView) {
+  if (requestedView === "terminal" || requestedView === "files" || requestedView === "monitor") {
     setMode(requestedView);
   }
   if (requestedSession) {
@@ -223,4 +223,88 @@
     var requestedRange = params.get("range");
     renderSignalRange(signalData[requestedRange] ? requestedRange : "1h");
   }
+
+  var controlBack = document.getElementById("controlBack");
+  var topbar = document.querySelector(".topbar");
+  var appElement = document.querySelector(".app");
+  var hostTitleElement = document.querySelector(".host-title");
+  var hostSubElement = document.querySelector(".host-sub");
+  var originalHostTitle = hostTitleElement ? hostTitleElement.textContent : "";
+  var originalHostSub = hostSubElement ? hostSubElement.innerHTML : "";
+  var currentHostMode = requestedView === "files" || requestedView === "monitor" ? requestedView : "terminal";
+  var controlTriggers = Array.prototype.slice.call(document.querySelectorAll("[data-control]"));
+
+  var controlPages = {
+    servers: {
+      title: "Servers",
+      subtitle: "SSH hosts, groups and credentials"
+    },
+    keys: {
+      title: "API keys",
+      subtitle: "Scoped access for the Agent API"
+    },
+    audit: {
+      title: "Audit log",
+      subtitle: "Sign-ins, host changes, sessions and API activity"
+    },
+    settings: {
+      title: "Settings",
+      subtitle: "Security, sessions and appearance"
+    }
+  };
+
+  function showHost(mode) {
+    if (mode !== "terminal" && mode !== "files" && mode !== "monitor") {
+      mode = "terminal";
+    }
+    currentHostMode = mode;
+    setMode(mode);
+    if (topbar) topbar.classList.remove("is-control");
+    if (controlBack) controlBack.hidden = true;
+    if (appElement) appElement.classList.remove("is-control");
+    if (hostTitleElement) hostTitleElement.textContent = originalHostTitle;
+    if (hostSubElement) hostSubElement.innerHTML = originalHostSub;
+    controlTriggers.forEach(function (trigger) {
+      trigger.classList.remove("is-active");
+    });
+  }
+
+  function showControl(page) {
+    if (!controlPages[page]) return;
+    setMode(page);
+    if (topbar) topbar.classList.add("is-control");
+    if (controlBack) controlBack.hidden = false;
+    if (appElement) appElement.classList.add("is-control");
+    if (hostTitleElement) hostTitleElement.textContent = controlPages[page].title;
+    if (hostSubElement) hostSubElement.textContent = controlPages[page].subtitle;
+    controlTriggers.forEach(function (trigger) {
+      trigger.classList.toggle("is-active", trigger.dataset.control === page);
+    });
+    if (rail && rail.classList.contains("is-open")) {
+      setDrawer(false);
+    }
+  }
+
+  controlTriggers.forEach(function (trigger) {
+    trigger.addEventListener("click", function () {
+      showControl(trigger.dataset.control);
+    });
+  });
+
+  if (controlBack) {
+    controlBack.addEventListener("click", function () {
+      showHost(currentHostMode);
+    });
+  }
+
+  var requestedPage = params.get("page");
+  if (requestedPage && controlPages[requestedPage]) {
+    showControl(requestedPage);
+  }
+
+  Array.prototype.slice.call(document.querySelectorAll("form")).forEach(function (form) {
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+    });
+  });
 })();

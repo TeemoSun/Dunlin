@@ -18,6 +18,7 @@ Preview query parameters (handy for comparing states):
 | `theme` | `light`, `dark` |
 | `view` | `terminal`, `files`, `monitor` |
 | `session` | `main`, `logs` |
+| `page` | `servers`, `keys`, `audit`, `settings` |
 
 Without `theme`, the page follows the system color scheme.
 
@@ -26,10 +27,11 @@ Without `theme`, the page follows the system color scheme.
 - **Terminal workbench** (primary): host rail, host header with view switch, session tabs, the rejoin bar, and a terminal with a truthful "session kept while the browser was away" state.
 - **Files**: a provisional SFTP browser at `/srv/backups`.
 - **Monitor**: a tide-record style signal chart for CPU, memory and network (1h / 24h / 7d switch), a Top processes list and a current-readings panel.
+- **Control pages**: Servers management (list + edit form + add/delete controls), API keys (per-key permission editor), Audit log (filters + selected event detail), and Settings (security, active sessions, appearance).
 - **Responsive**: desktop and mobile layouts; on small screens the host rail becomes a drawer and the terminal key bar appears.
 - **Themes**: dark and light share one shell and token set.
 
-The Files view, file actions, new-session button, close icons and mobile key buttons are visual placeholders for this style round; the theme toggle, mode switch, session tabs, monitor time range and mobile host drawer are wired up. No backend is connected here.
+The Files view, file actions, new-session button, close icons, mobile key buttons and the Add / Edit / Delete / Save / Revoke actions on the control pages are visual placeholders for this style round; the theme toggle, mode switch, session tabs, monitor time range, mobile host drawer, control navigation and Back-to-host control are wired up. No backend is connected here.
 
 ## Direction notes
 
@@ -42,7 +44,7 @@ The Files view, file actions, new-session button, close icons and mobile key but
 
 - `index.html` — structure and demo content
 - `styles.css` — tokens, layout, responsive rules and both themes
-- `app.js` — theme toggle, mode/session switching, mobile drawer
+- `app.js` — theme toggle, mode/session switching, mobile drawer, control navigation and monitor charts
 - `assets/fonts/` — self-hosted Archivo and JetBrains Mono, with OFL licenses
 - `assets/mark.svg` — demo mark / favicon
 - `preview/` — captured desktop and mobile previews

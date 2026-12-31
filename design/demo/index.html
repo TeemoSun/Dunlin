@@ -60,6 +60,31 @@
         <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
         <circle cx="12" cy="12" r="3"/>
       </symbol>
+      <symbol id="i-server" viewBox="0 0 24 24">
+        <path d="M4.5 4.8h15v5.4h-15zM4.5 13.8h15v5.4h-15z"/>
+        <path d="M7.3 7.5h.02M7.3 16.5h.02M10.3 7.5h.02M10.3 16.5h.02"/>
+      </symbol>
+      <symbol id="i-key" viewBox="0 0 24 24">
+        <circle cx="8.8" cy="15.2" r="3.6"/>
+        <path d="M11.4 12.6 20 4M16.1 7.9l2.3 2.3M18.1 5.9 20 7.8"/>
+      </symbol>
+      <symbol id="i-audit" viewBox="0 0 24 24">
+        <path d="M6.5 3.8h7.9l3 3v13.4h-11z"/>
+        <path d="M14.4 3.8v3h3M9 10.2h6M9 13.2h6M9 16.2h4"/>
+      </symbol>
+      <symbol id="i-arrow-left" viewBox="0 0 24 24">
+        <path d="M19 12H5M11 6l-6 6 6 6"/>
+      </symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24">
+        <path d="M4 20h4L18.4 9.6a2 2 0 0 0 0-2.8l-1.2-1.2a2 2 0 0 0-2.8 0L4 16z"/>
+        <path d="M13.5 6.5 17.5 10.5"/>
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10 10.5v6M14 10.5v6"/>
+      </symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24">
+        <path d="m6.5 9.5 5.5 5.5 5.5-5.5"/>
+      </symbol>
     </defs>
   </svg>
 
@@ -131,6 +156,21 @@
         </div>
       </div>
 
+      <nav class="rail-utility" aria-label="Control">
+        <button class="utility-item" type="button" data-control="servers">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-server"></use></svg>
+          <span>Servers</span>
+        </button>
+        <button class="utility-item" type="button" data-control="keys">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-key"></use></svg>
+          <span>API keys</span>
+        </button>
+        <button class="utility-item" type="button" data-control="audit">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-audit"></use></svg>
+          <span>Audit log</span>
+        </button>
+      </nav>
+
       <footer class="rail-footer">
         <div class="account">
           <span class="avatar" aria-hidden="true">T</span>
@@ -138,7 +178,7 @@
             <span class="account-name">teemo</span>
             <span class="account-role">admin</span>
           </span>
-          <button class="rail-icon-button" type="button" aria-label="Settings" title="Settings">
+          <button class="rail-icon-button" type="button" data-control="settings" aria-label="Settings" title="Settings">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-settings"></use></svg>
           </button>
         </div>
@@ -162,6 +202,10 @@
         </div>
 
         <div class="host-actions">
+          <button class="button control-back" id="controlBack" type="button" aria-label="Back to host workspace" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
+            Back to atlas
+          </button>
           <div class="mode-switch" role="tablist" aria-label="Host views">
             <button class="mode-button is-active" type="button" role="tab" id="mode-terminal" aria-controls="view-terminal" aria-selected="true" data-mode="terminal">Terminal</button>
             <button class="mode-button" type="button" role="tab" id="mode-files" aria-controls="view-files" aria-selected="false" data-mode="files">Files</button>
@@ -516,6 +560,482 @@
               </dl>
             </section>
           </div>
+        </div>
+      </section>
+      <section class="view control-view servers-view" id="view-servers" data-view="servers" role="region" aria-label="Servers" hidden>
+        <div class="view-toolbar">
+          <p class="view-meta">5 hosts <span class="sep">·</span> 2 groups <span class="sep">·</span> credentials encrypted</p>
+          <div class="toolbar-actions">
+            <button class="button button-primary" type="button">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"></use></svg>
+              Add server
+            </button>
+          </div>
+        </div>
+        <div class="servers-layout">
+          <div class="data-panel server-list-panel">
+            <div class="table-scroll">
+              <table class="file-table server-table">
+                <caption class="visually-hidden">Saved servers</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Server</th>
+                    <th scope="col">Group</th>
+                    <th scope="col">Connection</th>
+                    <th scope="col">Auth</th>
+                    <th scope="col">Latency</th>
+                    <th scope="col" class="actions-col"><span class="visually-hidden">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr class="is-selected">
+                    <td><span class="server-cell"><span class="status-dot is-online" aria-hidden="true"></span><span class="server-name">atlas</span><span class="server-address">teemo@atlas.lan:22</span></span></td>
+                    <td>Home</td>
+                    <td>Direct</td>
+                    <td>Key</td>
+                    <td class="mono-cell">12 ms</td>
+                    <td class="actions-col">
+                      <button class="icon-button table-icon" type="button" aria-label="Edit atlas" title="Edit atlas"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-edit"></use></svg></button>
+                      <button class="icon-button table-icon" type="button" aria-label="Delete atlas" title="Delete atlas"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"></use></svg></button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><span class="server-cell"><span class="status-dot is-online" aria-hidden="true"></span><span class="server-name">pier-02</span><span class="server-address">teemo@pier-02.lan:22</span></span></td>
+                    <td>Home</td>
+                    <td>Direct</td>
+                    <td>Key</td>
+                    <td class="mono-cell">34 ms</td>
+                    <td class="actions-col">
+                      <button class="icon-button table-icon" type="button" aria-label="Edit pier-02" title="Edit pier-02"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-edit"></use></svg></button>
+                      <button class="icon-button table-icon" type="button" aria-label="Delete pier-02" title="Delete pier-02"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"></use></svg></button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><span class="server-cell"><span class="status-dot is-offline" aria-hidden="true"></span><span class="server-name">shore</span><span class="server-address">teemo@shore.lan:22</span></span></td>
+                    <td>Home</td>
+                    <td>Direct</td>
+                    <td>Password</td>
+                    <td class="mono-cell">offline</td>
+                    <td class="actions-col">
+                      <button class="icon-button table-icon" type="button" aria-label="Edit shore" title="Edit shore"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-edit"></use></svg></button>
+                      <button class="icon-button table-icon" type="button" aria-label="Delete shore" title="Delete shore"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"></use></svg></button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><span class="server-cell"><span class="status-dot is-online" aria-hidden="true"></span><span class="server-name">edge-01</span><span class="server-address">ops@edge-01.fra:22</span></span></td>
+                    <td>Cloud</td>
+                    <td>Direct</td>
+                    <td>Key</td>
+                    <td class="mono-cell">48 ms</td>
+                    <td class="actions-col">
+                      <button class="icon-button table-icon" type="button" aria-label="Edit edge-01" title="Edit edge-01"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-edit"></use></svg></button>
+                      <button class="icon-button table-icon" type="button" aria-label="Delete edge-01" title="Delete edge-01"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"></use></svg></button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><span class="server-cell"><span class="status-dot is-online" aria-hidden="true"></span><span class="server-name">build-02</span><span class="server-address">ci@build-02.fra:22</span></span></td>
+                    <td>Cloud</td>
+                    <td>via edge-01</td>
+                    <td>Key</td>
+                    <td class="mono-cell">22 ms</td>
+                    <td class="actions-col">
+                      <button class="icon-button table-icon" type="button" aria-label="Edit build-02" title="Edit build-02"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-edit"></use></svg></button>
+                      <button class="icon-button table-icon" type="button" aria-label="Delete build-02" title="Delete build-02"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"></use></svg></button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <section class="side-panel form-panel server-form-panel">
+            <div class="panel-head">
+              <div>
+                <h3 class="panel-title">Edit server</h3>
+                <p class="panel-note">atlas <span class="sep">·</span> Home <span class="sep">·</span> key auth</p>
+              </div>
+              <span class="panel-meta">12 ms</span>
+            </div>
+            <form class="form-grid" autocomplete="off">
+              <label class="field">
+                <span class="field-label">Name</span>
+                <input class="input" type="text" value="atlas">
+              </label>
+              <label class="field">
+                <span class="field-label">Group</span>
+                <span class="select-wrap">
+                  <select class="input"><option>Home</option><option>Cloud</option></select>
+                  <svg class="icon select-caret" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+                </span>
+              </label>
+              <label class="field">
+                <span class="field-label">Host</span>
+                <input class="input mono-input" type="text" value="atlas.lan">
+              </label>
+              <label class="field">
+                <span class="field-label">Port</span>
+                <input class="input mono-input" type="text" value="22">
+              </label>
+              <label class="field">
+                <span class="field-label">Username</span>
+                <input class="input mono-input" type="text" value="teemo">
+              </label>
+              <label class="field">
+                <span class="field-label">Authentication</span>
+                <span class="select-wrap">
+                  <select class="input"><option>Private key</option><option>Password</option></select>
+                  <svg class="icon select-caret" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+                </span>
+              </label>
+              <div class="field field-span-2">
+                <span class="field-label">Private key</span>
+                <div class="credential-field">
+                  <span class="credential-value">ed25519 <span class="credential-mask">••••••••</span></span>
+                  <button class="button" type="button">Replace</button>
+                </div>
+              </div>
+              <label class="field">
+                <span class="field-label">Environment</span>
+                <input class="input mono-input" type="text" value="LANG=en_US.UTF-8">
+              </label>
+              <label class="field">
+                <span class="field-label">Jump host</span>
+                <span class="select-wrap">
+                  <select class="input"><option>None</option><option>pier-02</option><option>edge-01</option></select>
+                  <svg class="icon select-caret" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+                </span>
+              </label>
+              <label class="field">
+                <span class="field-label">Proxy</span>
+                <span class="select-wrap">
+                  <select class="input"><option>Direct</option><option>SOCKS5</option><option>HTTP</option></select>
+                  <svg class="icon select-caret" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+                </span>
+              </label>
+              <label class="field">
+                <span class="field-label">TERM</span>
+                <input class="input mono-input" type="text" value="xterm-256color">
+              </label>
+              <div class="form-actions">
+                <button class="button button-danger" type="button">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"></use></svg>
+                  Delete server
+                </button>
+                <div class="form-actions-end">
+                  <button class="button" type="button">Test connection</button>
+                  <button class="button" type="button">Cancel</button>
+                  <button class="button button-primary" type="button">Save changes</button>
+                </div>
+              </div>
+            </form>
+          </section>
+        </div>
+      </section>
+
+      <section class="view control-view keys-view" id="view-keys" data-view="keys" role="region" aria-label="API keys" hidden>
+        <div class="view-toolbar">
+          <p class="view-meta">5 keys <span class="sep">·</span> scoped for the Agent API</p>
+          <div class="toolbar-actions">
+            <button class="button button-primary" type="button">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"></use></svg>
+              New API key
+            </button>
+          </div>
+        </div>
+        <div class="keys-layout">
+          <div class="data-panel key-list-panel">
+            <div class="table-scroll">
+              <table class="file-table key-table">
+                <caption class="visually-hidden">API keys</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Name</th>
+                    <th scope="col">Permissions</th>
+                    <th scope="col">Created</th>
+                    <th scope="col">Last used</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr class="is-selected">
+                    <td><span class="key-name">agent-runner</span></td>
+                    <td><span class="key-permissions">Hosts · Sessions · Terminal I/O · Commands · SFTP</span></td>
+                    <td class="mono-cell">Dec 29</td>
+                    <td class="mono-cell">2m ago</td>
+                  </tr>
+                  <tr>
+                    <td><span class="key-name">observability</span></td>
+                    <td><span class="key-permissions">Metrics · Audit</span></td>
+                    <td class="mono-cell">Dec 21</td>
+                    <td class="mono-cell">1d ago</td>
+                  </tr>
+                  <tr>
+                    <td><span class="key-name">sftp-sync</span></td>
+                    <td><span class="key-permissions">SFTP</span></td>
+                    <td class="mono-cell">Dec 30</td>
+                    <td class="mono-cell">14:20</td>
+                  </tr>
+                  <tr>
+                    <td><span class="key-name">ci-deploy</span></td>
+                    <td><span class="key-permissions">Hosts · Commands · SFTP</span></td>
+                    <td class="mono-cell">Dec 18</td>
+                    <td class="mono-cell">3h ago</td>
+                  </tr>
+                  <tr>
+                    <td><span class="key-name">readonly-audit</span></td>
+                    <td><span class="key-permissions">Audit</span></td>
+                    <td class="mono-cell">Dec 12</td>
+                    <td class="mono-cell">never</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <section class="side-panel form-panel key-form-panel">
+            <div class="panel-head">
+              <div>
+                <h3 class="panel-title">Edit API key</h3>
+                <p class="panel-note">agent-runner <span class="sep">·</span> created Dec 29</p>
+              </div>
+              <span class="panel-meta">last used 2m ago</span>
+            </div>
+            <p class="form-note">Key values are shown once at creation and cannot be retrieved. Permission changes apply to new API calls.</p>
+            <form class="form-stack" autocomplete="off">
+              <label class="field">
+                <span class="field-label">Key name</span>
+                <input class="input" type="text" value="agent-runner">
+              </label>
+              <fieldset class="permission-set">
+                <legend class="field-label">Permissions</legend>
+                <div class="permission-grid">
+                  <label class="permission"><input type="checkbox" checked><span><span class="permission-name">Hosts</span><span class="permission-desc">Add, edit and remove servers.</span></span></label>
+                  <label class="permission"><input type="checkbox" checked><span><span class="permission-name">Sessions</span><span class="permission-desc">Create, list, suspend and close sessions.</span></span></label>
+                  <label class="permission"><input type="checkbox" checked><span><span class="permission-name">Terminal I/O</span><span class="permission-desc">Send input and read live terminal output.</span></span></label>
+                  <label class="permission"><input type="checkbox" checked><span><span class="permission-name">Commands</span><span class="permission-desc">Run one-shot commands and read results.</span></span></label>
+                  <label class="permission"><input type="checkbox" checked><span><span class="permission-name">SFTP</span><span class="permission-desc">Browse, upload, download and change files.</span></span></label>
+                  <label class="permission"><input type="checkbox"><span><span class="permission-name">Metrics</span><span class="permission-desc">Read host monitoring history.</span></span></label>
+                  <label class="permission"><input type="checkbox"><span><span class="permission-name">Audit</span><span class="permission-desc">Read the audit log.</span></span></label>
+                </div>
+              </fieldset>
+              <div class="form-actions">
+                <button class="button button-danger" type="button">Revoke key</button>
+                <div class="form-actions-end">
+                  <button class="button" type="button">Cancel</button>
+                  <button class="button button-primary" type="button">Save changes</button>
+                </div>
+              </div>
+            </form>
+          </section>
+        </div>
+      </section>
+
+      <section class="view control-view audit-view" id="view-audit" data-view="audit" role="region" aria-label="Audit log" hidden>
+        <div class="view-toolbar audit-toolbar">
+          <div class="filters">
+            <span class="select-wrap select-sm">
+              <select class="input" aria-label="Filter audit log by action">
+                <option>All actions</option>
+                <option>Auth</option>
+                <option>Hosts</option>
+                <option>Sessions</option>
+                <option>SFTP</option>
+                <option>API keys</option>
+              </select>
+              <svg class="icon select-caret" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+            </span>
+            <span class="select-wrap select-sm">
+              <select class="input" aria-label="Filter audit log by outcome">
+                <option>All outcomes</option>
+                <option>Success</option>
+                <option>Failure</option>
+              </select>
+              <svg class="icon select-caret" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+            </span>
+          </div>
+          <p class="view-meta">248 events <span class="sep">·</span> newest first</p>
+        </div>
+        <div class="data-panel audit-panel">
+          <div class="table-scroll">
+            <table class="file-table audit-table">
+              <caption class="visually-hidden">Audit log</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Time</th>
+                  <th scope="col">Event</th>
+                  <th scope="col">Actor</th>
+                  <th scope="col">Outcome</th>
+                  <th scope="col">Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="is-selected audit-data-row">
+                  <td class="mono-cell">14:31:42</td>
+                  <td class="audit-event">session.input</td>
+                  <td>API key: agent-runner</td>
+                  <td><span class="badge is-success">success</span></td>
+                  <td class="mono-cell">172.17.0.1</td>
+                </tr>
+                <tr class="audit-detail-row">
+                  <td colspan="5">
+                    <div class="audit-detail">
+                      <span class="audit-detail-item"><span class="audit-detail-label">Request</span><span class="audit-detail-value">req_01JQH6X9K2</span></span>
+                      <span class="audit-detail-item"><span class="audit-detail-label">Session</span><span class="audit-detail-value">8f2a · main</span></span>
+                      <span class="audit-detail-item"><span class="audit-detail-label">Target</span><span class="audit-detail-value">host:atlas</span></span>
+                      <span class="audit-detail-item"><span class="audit-detail-label">Duration</span><span class="audit-detail-value">18 ms</span></span>
+                    </div>
+                  </td>
+                </tr>
+                <tr class="audit-data-row">
+                  <td class="mono-cell">14:30:18</td>
+                  <td class="audit-event">sftp.download</td>
+                  <td>API key: agent-runner</td>
+                  <td><span class="badge is-success">success</span></td>
+                  <td class="mono-cell">172.17.0.1</td>
+                </tr>
+                <tr class="audit-data-row">
+                  <td class="mono-cell">14:29:02</td>
+                  <td class="audit-event">session.suspend</td>
+                  <td>teemo</td>
+                  <td><span class="badge is-success">success</span></td>
+                  <td class="mono-cell">192.168.5.24</td>
+                </tr>
+                <tr class="audit-data-row">
+                  <td class="mono-cell">14:27:10</td>
+                  <td class="audit-event">host.update</td>
+                  <td>teemo</td>
+                  <td><span class="badge is-success">success</span></td>
+                  <td class="mono-cell">192.168.5.24</td>
+                </tr>
+                <tr class="audit-data-row">
+                  <td class="mono-cell">14:25:12</td>
+                  <td class="audit-event">auth.login</td>
+                  <td>teemo</td>
+                  <td><span class="badge is-failure">failure</span></td>
+                  <td class="mono-cell">192.168.5.24</td>
+                </tr>
+                <tr class="audit-data-row">
+                  <td class="mono-cell">14:24:50</td>
+                  <td class="audit-event">session.create</td>
+                  <td>teemo</td>
+                  <td><span class="badge is-success">success</span></td>
+                  <td class="mono-cell">192.168.5.24</td>
+                </tr>
+                <tr class="audit-data-row">
+                  <td class="mono-cell">14:22:31</td>
+                  <td class="audit-event">api_key.update</td>
+                  <td>teemo</td>
+                  <td><span class="badge is-success">success</span></td>
+                  <td class="mono-cell">192.168.5.24</td>
+                </tr>
+                <tr class="audit-data-row">
+                  <td class="mono-cell">14:20:07</td>
+                  <td class="audit-event">api_key.create</td>
+                  <td>teemo</td>
+                  <td><span class="badge is-success">success</span></td>
+                  <td class="mono-cell">192.168.5.24</td>
+                </tr>
+                <tr class="audit-data-row">
+                  <td class="mono-cell">14:18:44</td>
+                  <td class="audit-event">host.test</td>
+                  <td>teemo</td>
+                  <td><span class="badge is-success">success</span></td>
+                  <td class="mono-cell">192.168.5.24</td>
+                </tr>
+                <tr class="audit-data-row">
+                  <td class="mono-cell">14:17:09</td>
+                  <td class="audit-event">auth.logout</td>
+                  <td>teemo</td>
+                  <td><span class="badge is-success">success</span></td>
+                  <td class="mono-cell">192.168.5.24</td>
+                </tr>
+                <tr class="audit-data-row">
+                  <td class="mono-cell">14:15:22</td>
+                  <td class="audit-event">host.create</td>
+                  <td>teemo</td>
+                  <td><span class="badge is-success">success</span></td>
+                  <td class="mono-cell">192.168.5.24</td>
+                </tr>
+                <tr class="audit-data-row">
+                  <td class="mono-cell">14:12:51</td>
+                  <td class="audit-event">session.close</td>
+                  <td>teemo</td>
+                  <td><span class="badge is-success">success</span></td>
+                  <td class="mono-cell">192.168.5.24</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="view control-view settings-view" id="view-settings" data-view="settings" role="region" aria-label="Settings" hidden>
+        <div class="settings-grid">
+          <section class="side-panel settings-panel">
+            <div class="panel-head">
+              <h3 class="panel-title">Security</h3>
+              <span class="panel-meta">admin</span>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <h4 class="setting-title">Password</h4>
+                <p class="setting-desc">Last changed Dec 28, 2026.</p>
+              </div>
+              <button class="button" type="button">Change password</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <h4 class="setting-title">Two-factor authentication</h4>
+                <p class="setting-desc">TOTP enabled <span class="sep">·</span> 7 recovery codes remaining.</p>
+              </div>
+              <span class="badge is-success">Enabled</span>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <h4 class="setting-title">Active sessions</h4>
+                <p class="setting-desc">Revoke a session if you do not recognize it.</p>
+              </div>
+            </div>
+            <ul class="session-list">
+              <li class="session-row">
+                <div class="session-copy">
+                  <span class="session-name">MacBook Pro <span class="sep">·</span> Chrome</span>
+                  <span class="session-meta">192.168.5.24 <span class="sep">·</span> current</span>
+                </div>
+                <span class="badge is-neutral">This device</span>
+              </li>
+              <li class="session-row">
+                <div class="session-copy">
+                  <span class="session-name">iPhone 16 <span class="sep">·</span> Safari</span>
+                  <span class="session-meta">192.168.5.61 <span class="sep">·</span> last seen 2h ago</span>
+                </div>
+                <button class="button button-danger" type="button">Revoke</button>
+              </li>
+            </ul>
+          </section>
+          <section class="side-panel settings-panel">
+            <div class="panel-head">
+              <h3 class="panel-title">Appearance</h3>
+              <span class="panel-meta">System</span>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <h4 class="setting-title">Theme</h4>
+                <p class="setting-desc">Follows your operating system unless you choose a theme.</p>
+              </div>
+              <div class="theme-options" role="group" aria-label="Theme">
+                <button class="theme-option is-active" type="button" aria-pressed="true">System</button>
+                <button class="theme-option" type="button" aria-pressed="false">Light</button>
+                <button class="theme-option" type="button" aria-pressed="false">Dark</button>
+              </div>
+            </div>
+            <div class="setting-row account-row">
+              <div class="setting-copy">
+                <h4 class="setting-title">Account</h4>
+                <p class="setting-desc">teemo <span class="sep">·</span> single admin</p>
+              </div>
+              <span class="avatar" aria-hidden="true">T</span>
+            </div>
+          </section>
         </div>
       </section>
     </main>
