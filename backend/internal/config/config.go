@@ -125,6 +125,8 @@ type Config struct {
 	// and the session suspended.
 	TerminalOutputBufferBytes int
 	// TerminalScrollbackLines bounds the server-side VT scrollback buffer.
+	// The default is deliberately modest: each cell costs ~112 B in the VT
+	// emulator, so 5000 lines can add ~44 MiB per session (see bench/memprobe).
 	TerminalScrollbackLines int
 	// TerminalMaxSessions bounds the number of live (running + suspended)
 	// terminal sessions. Ended sessions are records only and do not count.
@@ -184,7 +186,7 @@ func Default() Config {
 		TerminalSSHKeepaliveTimeout:  45 * time.Second,
 		TerminalReplayBytes:          2 << 20,
 		TerminalOutputBufferBytes:    256 << 10,
-		TerminalScrollbackLines:      5000,
+		TerminalScrollbackLines:      1000,
 		TerminalMaxSessions:          16,
 		SFTPMaxUploadBytes:           1 << 30,
 		SFTPMaxDownloadBytes:         1 << 30,

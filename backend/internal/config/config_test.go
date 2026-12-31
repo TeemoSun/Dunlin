@@ -77,7 +77,7 @@ func TestLoadDefaults(t *testing.T) {
 			cfg.TerminalSSHKeepaliveInterval, cfg.TerminalSSHKeepaliveTimeout)
 	}
 	if cfg.TerminalReplayBytes != 2<<20 || cfg.TerminalOutputBufferBytes != 256<<10 ||
-		cfg.TerminalScrollbackLines != 5000 || cfg.TerminalMaxSessions != 16 {
+		cfg.TerminalScrollbackLines != 1000 || cfg.TerminalMaxSessions != 16 {
 		t.Errorf("terminal buffer defaults = %d / %d / %d / %d",
 			cfg.TerminalReplayBytes, cfg.TerminalOutputBufferBytes,
 			cfg.TerminalScrollbackLines, cfg.TerminalMaxSessions)

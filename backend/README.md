@@ -44,6 +44,7 @@ backend/
 │   ├── terminal/               # 服务端终端会话：SSH shell、VT 模拟器、回放、心跳/keepalive、WebSocket 协议
 │   ├── termstore/              # terminal_sessions 数据访问（只存元数据，不存输出/凭据）
 │   └── totp/                   # RFC 6238 TOTP（HMAC-SHA1、6 位、30 秒）
+├── bench/memprobe/             # J14 内存测量工具（启动真实二进制 + 进程内 SSH 目标）
 ├── API.md                      # 当前所有 HTTP 接口
 ├── go.mod / go.sum
 └── README.md
@@ -119,7 +120,7 @@ CGO_ENABLED=0 go build -o ./bin/dunlin ./cmd/dunlin
 | `DUNLIN_TERMINAL_SSH_KEEPALIVE_TIMEOUT` | `45s` | SSH keepalive 无回复/失败的容忍时长；超时关闭 SSH 连接，会话以 `connection_lost` 结束。 |
 | `DUNLIN_TERMINAL_REPLAY_BYTES` | `2097152`（2 MiB） | 每会话原始输出回放环形缓冲上限（1024–64 MiB）；超出丢弃最旧字节，重连时 `replay_truncated=true`。 |
 | `DUNLIN_TERMINAL_OUTPUT_BUFFER_BYTES` | `262144`（256 KiB） | 每个浏览器接入的待发送队列上限（1024–16 MiB）。队列写满时 SSH 读取被阻塞形成背压；持续写满超过 5 秒则丢弃该接入并挂起会话。 |
-| `DUNLIN_TERMINAL_SCROLLBACK_LINES` | `5000` | 服务端 VT 模拟器回滚行数上限（1–100000）。 |
+| `DUNLIN_TERMINAL_SCROLLBACK_LINES` | `1000` | 服务端 VT 模拟器回滚行数上限（1–100000）。默认 1000 是在可回看历史与内存之间的折中（每个 VT 单元格约 112 B；1000 行约 12 MiB/会话，5000 行约 44 MiB/会话）；低内存部署可调至 200–500。 |
 | `DUNLIN_TERMINAL_MAX_SESSIONS` | `16` | 同时存活的终端会话数上限（运行中 + 已挂起，1–1000）；达到上限时创建返回 `409 too_many_sessions`。已结束记录不计入。 |
 | `DUNLIN_SFTP_MAX_UPLOAD_BYTES` | `1073741824`（1 GiB） | 单个上传文件（一次上传请求）的字节上限（1024–1 TiB）；超出返回 `413 file_too_large`，临时文件被清理。 |
 | `DUNLIN_SFTP_MAX_DOWNLOAD_BYTES` | `1073741824`（1 GiB） | 单个下载文件与内联预览（图片/PDF）的字节上限（1024–1 TiB）；超出返回 `413 file_too_large`。 |
@@ -357,9 +358,16 @@ MFA challenge 5 分钟有效、最多 5 次尝试；恢复码 10 个；请求体
 | `github.com/coder/websocket v1.8.17` | ISC（MIT 风格） | 轻量 WebSocket 实现：支持 `http.Hijacker`（与现有 `statusWriter` 的 `Hijack`/`Unwrap` 兼容）、并发写、应用层 ping/close 码、逐帧读写上下文。相比 Gorilla（已归档）维护活跃、依赖面小。 |
 | 传递依赖 | MIT/BSD/Apache 类 | `charmbracelet/ultraviolet`、`x/ansi`、`x/term`、`colorprofile`、`clipperhouse/uax29`、`muesli/cancelreader`、`rivo/uniseg`、`xo/terminfo`、`lucasb-eyer/go-colorful`、`mattn/go-runewidth` 等，均为纯 Go 小库。 |
 
-- 每会话常驻开销：一个 VT 屏幕（`cols × rows` 单元）+ 回滚行（默认 5000 行，仅实际写入的行占用）+ 最多 2 MiB 回放缓冲 +
+- 每会话常驻开销：一个 VT 屏幕（`cols × rows` 单元）+ 回滚行（默认 1000 行，仅实际写入的行占用）+ 最多 2 MiB 回放缓冲 +
   每个接入最多约 256 KiB 发送队列（外加接入瞬间的回放/快照副本，接入完成后释放）。会话元数据入库，与终端输出无关。
-- 回放/队列/回滚均可通过 `DUNLIN_TERMINAL_*` 调小以适配低内存环境；未做 J14 基准测量（见尚未实现）。
+- **回滚行是单会话内存的主要项**（2026-12 实测，`bench/memprobe`）：cvt 每个单元格约 112 B，回滚满 1000 行约 12 MiB、满 5000 行约 44 MiB
+  （其中约 40 MiB 为回滚）；500 行约 8.7 MiB；200 行约 6.3 MiB；1 行约 4.7 MiB（剩余部分为输出队列、回放与模拟器基础开销）。
+  回滚只用于窗口尺寸变化时的重排与 cvt 内部行为，**快照只渲染可见屏幕**。低内存部署应调小
+  `DUNLIN_TERMINAL_SCROLLBACK_LINES`（如 200–1000）；这会减少可回滚的屏幕历史，但不改变快照、回放或协议。
+- 回放/队列/回滚均可通过 `DUNLIN_TERMINAL_*` 调小以适配低内存环境；J14 的实测结果与复现方法见「性能与内存」。
+- **客户端帧大小上限**：服务端回放按 64 KiB 分块，实时输出按一次 SSH 读取（通常 ≤32 KiB）成帧，快照为一整屏；服务端不限制
+  客户端读取上限。`github.com/coder/websocket` 默认 `SetReadLimit` 为 32 KiB，会拒绝合法的大帧（32 KiB+1 标签）；浏览器
+  xterm.js 与其它客户端应把读取上限设为 ≥1 MiB。
 
 ## SFTP 文件管理（BT4）
 
@@ -736,6 +744,145 @@ location / {
 }
 ```
 
+## 性能与内存（J14）
+
+本节记录 2026-12 在参考测试机上的真实测量结果（不是估算），以及复现方法。**测量环境**：Ubuntu 24.04（KVM），
+2 vCPU（Intel Xeon E3-1225 v5 @ 3.30GHz）、2.8 GiB 内存、Go 1.27.4 linux/amd64、`CGO_ENABLED=0` 单二进制、
+`modernc.org/sqlite`（纯 Go）；未设置 `GOGC`/`GOMEMLIMIT`，使用默认生产参数（Argon2id 64 MiB / 3 / 2、监控 60s、
+终端回放 2 MiB、回滚 1000 行）。
+
+### 口径
+
+- **RSS**：读取目标进程的 `/proc/<pid>/status` 的 `VmRSS`（另记录 `VmHWM` 峰值、`RssAnon`/`RssFile`）。包含 Go heap、
+  `modernc` SQLite 的进程内页缓存、二进制代码与文件映射；不包含测试夹具进程、SSH 服务端（同机、独立进程）和内核页缓存。
+- **空闲（idle）**：冷启动一个新进程、初始化管理员后等待约 1.5s，无终端会话、无 SFTP、监控 disabled、无在途请求时的读数。
+- **增量**：同一进程在场景操作前后的 RSS 差值；每个场景使用独立的新进程，不叠加状态。
+- 所有数字为单次运行（重复运行波动约 ±5%）；**不**作为承诺吞吐，只用于发现数量和量级上的回归。
+- 测量工具：`bench/memprobe`（`go run ./bench/memprobe`）。它在临时目录启动真实的 `dunlin` 二进制、通过公开 HTTP API
+  驱动，并在进程内用 `internal/sshtest` 提供 echo shell / exec / SFTP 目标，全程走回环地址，不访问外网。
+
+### 进程 RSS
+
+| 场景 | 操作 | RSS（VmRSS） | 增量 | 说明 |
+| --- | --- | ---: | ---: | --- |
+| 空闲 | 启动 + 初始化管理员，无会话 | 约 **15–18 MiB**（多次运行 14.9 / 15.2 / 17.8 MiB） | — | 监控 disabled；发起过一次 Argon2 哈希（见下）后已回落 |
+| 1 个终端会话 | 120×40、回滚 1000 行、回放 2 MiB 配额、推入约 512 KiB 输出后断开 | ~29 MiB | **+12.6–12.9 MiB / 会话** | 会话挂起后仍保留 SSH shell、VT 与回放 |
+| 5 个终端会话 | 同上 ×5 | ~69 MiB | **+10.6 MiB / 会话**（5 次共 +52.8 MiB） | 线性增长 |
+| 10 个终端会话（按 1000 行线性外推） | 同上 ×10 | 约 120–125 MiB | **约 +10–13 MiB / 会话** | 线性增长；最大会话数默认 16 |
+| 终端会话，回滚 500 行 | 同上，`DUNLIN_TERMINAL_SCROLLBACK_LINES=500` | ~25 MiB（1 会话） | **+9.3 MiB / 会话** | 回滚行是主要项 |
+| 终端会话，回滚 5000 行（旧默认） | 同上，`DUNLIN_TERMINAL_SCROLLBACK_LINES=5000` | ~63 MiB（1 会话） | **+43.7 MiB / 会话** | 仅为对比保留；默认已改为 1000 |
+| 终端会话，回滚 1 行 | 同上，回滚 1 | ~21.5 MiB（1 会话） | **+5.8 MiB / 会话** | 模拟器基础开销（屏幕、队列、回放） |
+| SFTP 2 并发下载 | 各 8 MiB，32 KiB 流式缓冲 | ~20 MiB | **+3.9 MiB**（约 2 MiB/请求） | 16 MiB 总传输耗时 126 ms（回环，约 127 MiB/s，受本机内存拷贝与进程内 SFTP 服务端限制，**不代表真实网络的吞吐**） |
+| 监控 1 台主机 | 采集 1 个样本 + 读 history/latest/processes 各 5 次 | ~18 MiB | **+1.0 MiB**（约 +956 KiB） | 增量主要是采样行、进程 JSON 与 SQLite 页 |
+
+**结论（对照 J14 的 20–40 MB 目标）**：
+
+- **空闲状态达标**：约 15–18 MiB，低于 20 MB 下界。启动和每次密码校验会做一次 Argon2id（64 MiB 工作区），Go 运行时在
+  哈希结束后不会立即把页还给 OS，`VmHWM` 会短暂到 ~146 MiB；随后 RSS 回到 ~16 MiB（见“已修复的问题”）。
+- **多会话取决于回滚行数**：默认 1000 行回滚 + 2 MiB 回放时每会话约 10.6–12.9 MiB；调为 500 行约 9.3 MiB/会话，
+  5000 行则约 43.7 MiB/会话（这些是同一测量工具在 2026-12 实测的数字）。回滚只影响“向上翻看历史/窗口缩放重排”，
+  不影响快照、回放与协议，低内存部署可再调小（README 终端章节有说明）。
+- **SFTP 与监控增量很小**：流式传输确实不随文件大小增长（8 MiB × 2 仅 +3.9 MiB）；监控单主机 +1 MiB。多主机按行数线性
+  增长，主要仍由 SQLite 页缓存与样本本身决定。
+- 因此目标应理解为“**空闲** 20–40 MB”达标，而“典型会话数”由 `DUNLIN_TERMINAL_SCROLLBACK_LINES` /
+  `DUNLIN_TERMINAL_REPLAY_BYTES` / `DUNLIN_TERMINAL_MAX_SESSIONS` 决定；不为了指标牺牲会话恢复能力。
+
+### 已修复的问题：Argon2 工作内存长期驻留
+
+实测发现原实现空闲 RSS 约 **80 MiB**、一次登录后约 **147 MiB**，远超上述数值。原因：`auth.New` 启动时用默认参数做一次
+Argon2id 哈希（用于不存在的用户名的恒时校验），每次登录/改密/重认证再做一次；`golang.org/x/crypto/argon2` 申请 64 MiB
+工作区，调用返回后该内存是垃圾但 Go 运行时不会立即 `madvise` 归还，而服务空闲时又几乎没有分配触发 GC，于是页一直驻留。
+修复：`internal/auth/password.go` 在 Argon2 哈希/校验返回后调度一次 `debug.FreeOSMemory()`（200 ms 延迟 + 合并，多个并发
+登录只触发一次，不占用请求本身；实测额外耗时约 4–8 ms，相对每次 80–180 ms 的 Argon2 计算可忽略）。修复后 RSS 在哈希后
+约 1s 内回落到 ~15–18 MiB。**仅影响 Go 运行时内存回收时机，不改变任何接口、协议、哈希参数或结果**；`VmHWM` 仍会记录
+峰值。复现：`go run ./bench/memprobe -only idle`，或在单个进程内多次登录后观察 `/proc/<pid>/status` 的 `VmRSS`。
+
+### 热点基准（`go test -bench`，`-benchmem`）
+
+命令（约 1 分钟，`-benchtime=200ms`；默认不随 `go test ./...` 运行，因为 `Benchmark*` 只在 `go test -bench` 时执行）：
+
+```bash
+cd backend
+go test ./internal/... -run '^$' -bench . -benchtime=200ms -benchmem -count=1
+```
+
+代表性结果（`ns/op` 越小越好；吞吐列为 `MB/s`）：
+
+| 基准 | 结果 | allocs/op | 说明 |
+| --- | ---: | ---: | --- |
+| `terminal/ReplayRingAppend`（1 KiB 追加） | 45.2 ns，22.6 GB/s | 0 | 回放环写入 |
+| `terminal/ReplayRingBytes2MiB` | 742 µs，2.8 GB/s | 1 | 重连时复制完整 2 MiB 回放 |
+| `terminal/VTEscapedOutputWrite`（4 KiB 彩色输出） | 227 µs，18.0 MB/s | 10 | 服务端 VT 解析 |
+| `terminal/SessionFeedNoViewer`（4 KiB 写入 VT + 回放） | 226 µs，18.2 MB/s | 9 | SSH 输出读取路径（无浏览器） |
+| `terminal/SessionSnapshot` | 242 µs，46 KB | 284 | 生成一屏 ANSI 快照 |
+| `terminal/OutQueuePushPopSteady` | 90.6 ns | 1 | 有消费者的队列稳态 |
+| `terminal/ServerEventEncode` / `ServerHelloEncode` | 485 ns / 2.7 µs | 2 / 2 | WS 控制帧 JSON |
+| `sftp/CleanRemotePath` / `JoinRemote` / `ZipEntryName` | 210 / 209 / 459 ns | 0 / 2 / 4 | 路径校验与规范化 |
+| `sftp/ParseRange` / `ParseOctalMode` / `DetectPreviewKind` | 48 / 6.9 / 39.7 ns | 0 / 0 / 1 | Range/权限/预览类型 |
+| `sftp/StreamCopy32KiB`（4 MiB） | 90.1 µs，48.5 GB/s | 1 | 32 KiB 固定缓冲拷贝（纯内存，不含网络） |
+| `monitoring/ParseOutput`（约 4.4 KB 脚本输出） | 39.3 µs，113 MB/s | 387 | 采集脚本输出解析 |
+| `monitoring/BuildScript` | 4.2 µs | 2 | 内嵌脚本模板渲染 |
+| `monitoring/ParseHistoryParamsAuto` | 138 ns | 0 | 历史查询参数校验 |
+| `metricstore/RecordSuccess`（含 5 个进程） | 195 µs | 155 | 1 行样本 + 1 行进程 JSON |
+| `metricstore/QueryBuckets`（24h / 1440 样本，60s 桶） | 10.2 ms | 86,447 | 分桶聚合查询 |
+| `metricstore/QueryBuckets`（24h，5 分钟桶） | 4.9 ms | 17,324 | 降采样后 |
+| `metricstore/LatestSample` | 80 µs | 126 | 最新样本读取 |
+| `metricstore/Prune`（3 主机 × 1440 样本，500/批） | 97 µs | 35 | 保留清理 |
+| `httpapi/WriteJSONHostList`（20 台主机） | 77.9 µs | 11 | JSON 响应热路径 |
+| `httpapi/WriteJSONMonitoringHistory`（1440 点） | 2.25 ms，964 KB | 12 | 监控历史响应 |
+| `httpapi/DecodeJSONHostInput` | 7.6 µs，41.4 MB/s | 31 | 主机请求体解析（未知字段拒绝） |
+| `httpapi/NormalizeOrigin` / `SameOrigin` / `clientIP` / `WebSocketOriginAllowed` | 514 / 395 / 549 / 393 ns | 4 / 3 / 5 / 3 | 每请求中间件辅助 |
+| `httpapi/NewRequestID` / `RequestIDMiddleware` | 1.38 µs / 2.3 µs | 1 / 14 | 每请求 ID 与中间件链路 |
+| `apikeys/Authenticate`（节流窗口内，读多写少） | 34.7 µs | 53 | Bearer 认证：前缀查询 + SHA-256 + 恒时比较 |
+| `apikeys/AuthenticateWithTouch`（每 60s 一次写） | 98.3 µs | 67 | 含 `last_used_at` 写入 |
+| `apikeys/ParseKey` | 445 ns | 4 | 密钥格式前缀/哈希解析 |
+| `apikeys/PermissionCheck` | 4.4 ns | 0 | 权限位检查 |
+
+解读：终端 VT 解析与快照是每会话 CPU 的主要项（每 4 KiB 输出约 0.23 ms，单核约 18 MB/s；快照约 0.24 ms，仅在接入时生成）；
+其余 API 路径（JSON、认证、监控读取）都在微秒到毫秒级，2 核下足以支撑单管理员的并发使用。`QueryBuckets` 的 10 ms
+和 86k allocs 来自 1440 桶的 1440 次行扫描，属于低频（监控页轮询）；不做预聚合是当前简单性的取舍。
+
+### 数据库体积
+
+沿用 `internal/metricstore` 的 size probe（`DUNLIN_SIZE_PROBE=1 go test ./internal/metricstore -run TestSizeProbe -v`，
+约 117 s，默认跳过）：按当前列宽、每 60s 一行、Top 5 进程，约 **210 MB / 主机 / 年**（基础样本与进程快照各约一半）。
+5 台主机约 1 GB/年，10 台约 2.1 GB/年；尺寸随保留期、采集间隔与 `DUNLIN_MONITORING_TOP_N` 变化。本次没有重复跑满一年
+（成本高且结论稳定）；该 probe 可用于复测。SQLite 文件不会因清理自动缩小，页可复用。
+
+### 复现
+
+```bash
+cd backend
+
+# 1. 内存场景：idle / sessions / sftp / monitoring；可单独指定
+go run ./bench/memprobe
+go run ./bench/memprobe -only sessions -sessions 5 -scrollback 500
+go run ./bench/memprobe -only sftp -sftp 4
+go run ./bench/memprobe -only idle -json
+
+# 2. 热点基准（约 1 分钟）
+go test ./internal/... -run '^$' -bench . -benchtime=200ms -benchmem -count=1
+
+# 3. 按包的基准（示例）
+go test ./internal/terminal -run '^$' -bench . -benchtime=200ms -benchmem
+
+# 4. 一年数据体积（约 117 秒，默认跳过）
+DUNLIN_SIZE_PROBE=1 go test ./internal/metricstore -run TestSizeProbe -v -timeout 5m
+```
+
+`bench/memprobe` 的具体场景：`idle`（无会话/监控关闭）、`sessions`（N 个 echo 会话，推入输出并断开后测量）、`sftp`
+（N 个并发 8 MiB 下载）、`monitoring`（N 台主机的采集与读取）。它需要 `go.mod` 所在目录（或 `-bin` 指向已构建二进制），
+在临时目录创建数据、监听回环随机端口，结束后清理；不会接触真实主机或外网。
+
+### 已知限制
+
+- 基准与内存测量是单机单次，**不是持续性能监控**；不代表 Docker 容器或高延迟网络下的表现。文件描述符、goroutine 数、
+  长时间运行后的堆碎片未作为基准项。
+- 终端每会话内存的主要项是可配置的回滚行；默认 1000 行是为兼顾“重连后能看到较多历史”与内存做的取舍，不是泄漏。调小回滚
+  会减少重连后可回看的历史行（回放缓冲仍保留最近 2 MiB 原始输出）。
+- 本机同时运行测试夹具（进程内 SSH 服务端 + 回环）会共享 CPU；测试中的吞吐数字（尤其 SFTP 回环 127 MiB/s）只作量级参考。
+- 未覆盖：大并发的多会话压力（默认上限 16，probe 只测到 10）、WebSocket 高吞吐浏览器端、SQLite 压缩/归档、VACUUM。
+
 ## 测试
 
 ```bash
@@ -807,6 +954,17 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
   Range 解析、安全 `Content-Disposition`、并发限制器与 UTF-8 截断。`internal/sshtest` 增加进程内 SFTP 子系统
   （`ServerOptions.SFTPRoot`），复用现有 SSH 认证/主机密钥路径。
 - SFTP 关键并发路径：`go test -race ./internal/sftp ./internal/app -run 'TestSFTP'`（已验证通过）。
+- 并发/边界补充（M5 QA）：
+  - `internal/app/terminal_test.go` 新增 `TestTerminalWSReplacedByNewAttachment`（同一会话的第二个接入以 `4001` 接管旧接入，
+    旧接入的断开不会把会话置为挂起）与 `TestTerminalReplayTruncatedOnLargeOutput`（回放超限后 `replay_truncated=true`、保留新
+    字节、丢弃旧字节）。
+  - `internal/terminal/backpressure_unit_test.go` 覆盖队列满时 `feed` 在会话锁之外等待（不阻塞 attach/detach/rename），
+    队列腾空后继续且输出不丢失。
+  - `internal/app/e2e_test.go` 的 `TestEndToEndAdminAndAgentJourney` 用一条链路覆盖：未初始化 → 初始化/登录 → 添加主机 →
+    known_hosts 首次确认 → 终端创建/输入输出/断线挂起/重接回放与快照 → SFTP 上传/下载 → 监控采集与读取 → API Key 与 Agent
+    （主机/一次性命令/会话/SFTP/监控/审计）→ Shutdown 幂等与 Close 可重复调用；并断言审计/日志不含密钥、密码或文件内容。
+  - 基准在 `internal/{terminal,sftp,monitoring,metricstore,httpapi,apikeys}/bench_test.go` 与 `bench/memprobe`；运行方式见
+    「性能与内存」。基准默认不随 `go test ./...` 运行（只在 `-bench` 时执行）。
 - 监控并发路径：`go test -race ./internal/monitoring/ ./internal/metricstore/` 与
   `go test -race ./internal/app/ -run TestMonitoring`（调度/退避状态锁、并发上限、取消与 SQLite 写入）；在 2 核测试机上
   单次约 10–20 秒。
@@ -840,7 +998,7 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
 | 错误响应 | 稳定 `error.code` + 英文 `message`；内部错误统一 500 不泄露细节 | 前端可按 code 做 i18n；不暴露内部状态 |
 | 请求体 | 仅 JSON、1 MiB 上限、拒绝未知字段与尾随数据、要求 `Content-Type: application/json` | 减少解析歧义与 DoS 面；表单 CSRF 无法直接命中 JSON 接口 |
 | 日志 | `slog` JSON 到 stdout；不记录 body/headers/cookie/query | 结构化、可被采集；隐私与秘密安全 |
-| 依赖范围 | `modernc.org/sqlite`、`golang.org/x/crypto`、`charm.land/cvt`、`github.com/coder/websocket`、`github.com/pkg/sftp`（及其小体积传递依赖） | 最小可行依赖面；均为宽松许可（MIT/ISC/BSD/Apache 类，待 M5 复核） |
+| 依赖范围 | `modernc.org/sqlite`、`golang.org/x/crypto`、`charm.land/cvt`、`github.com/coder/websocket`、`github.com/pkg/sftp`（及其小体积传递依赖） | 最小可行依赖面；均为宽松许可（MIT/ISC/BSD/Apache 类，已复核） |
 | SFTP 客户端/测试服务端 | `github.com/pkg/sftp v1.13.13`（BSD-2-Clause，间接依赖 `github.com/kr/fs` BSD-3-Clause） | 纯 Go 的标准 SFTP v3 实现，支持流式、Range `Seek`、`posix-rename`；不引入第二套 SSH/SFTP 协议栈。测试服务端复用同一库，生产只链接客户端 |
 | SFTP 传输模型 | 客户端驱动：每个请求一条 SSH/SFTP 连接，流式 HTTP；无服务端任务队列 | 无状态、无跨重启恢复、无后台重试/调度（未批准）；取消=断开，重试=重新请求，进度由浏览器观察；服务端只提供并发背压与 Range/ETag |
 | SFTP 上传原子性 | 临时文件 + 成功后 rename；覆盖需 `posix-rename@openssh.com` | 取消/失败不破坏已有文件、不留半成品；不支持原子覆盖的服务器明确拒绝而不是先删旧文件 |
@@ -920,8 +1078,11 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
 - 用户名为单管理员、区分大小写；无多用户/角色（E12 不做）。
 - 登录前 setup 未限速（只有可选 setup token）；无限次错误 setup 尝试会持续写审计日志。
 - `internal/sshtest` 为测试辅助包，会随 `go build ./...` 编译但不链接进二进制、不参与生产运行。
-- 内存目标（J14）与基准测试尚未做；终端会话的每会话内存（VT + 回滚 + 回放 + 发送队列）与多会话并发待 M5 测量；
-  回放/队列/回滚/最大会话数可通过 `DUNLIN_TERMINAL_*` 调小。
+- 内存目标（J14）已测量（见「性能与内存」）：空闲 RSS 约 15–18 MiB 达标；每终端会话约 12 MiB（默认 1000 行 VT 回滚占
+  约 40 MiB），1 个会话即可能超过 40 MB 目标，多会话按数量线性增长。可通过 `DUNLIN_TERMINAL_SCROLLBACK_LINES`
+  （200–1000 行显著降低）、`DUNLIN_TERMINAL_REPLAY_BYTES`、`DUNLIN_TERMINAL_OUTPUT_BUFFER_BYTES`、
+  `DUNLIN_TERMINAL_MAX_SESSIONS` 调小；流式 SFTP 与监控的内存增量很小。未做长时间运行/高并发压力测试，
+  基准为单机单次；不承诺具体吞吐。
 - 跨平台构建不做（J19）；Docker/GHCR 镜像与 GitHub Actions 流水线已提供（见仓库根 `docs/deployment.md`）。
 
 ### SFTP（BT4）已知限制

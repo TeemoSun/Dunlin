@@ -744,6 +744,122 @@ func TestTerminalMaxSessions(t *testing.T) {
 	}
 }
 
+// TestTerminalWSReplacedByNewAttachment covers the single-viewer takeover rule
+// (B10): a second WebSocket attaching to the same session replaces the first
+// one, the old browser is closed with 4001, and the session stays running and
+// attached to the new viewer instead of being suspended by the old detach.
+func TestTerminalWSReplacedByNewAttachment(t *testing.T) {
+	h := newTerminalHarness(t, nil)
+	created := h.createSession(t, nil)
+	sh := h.waitShell(t)
+
+	first := h.dialWS(t, created.ID)
+	p1 := newWSProbe(t, first)
+	p1.expectHello(t, created.ID, terminal.StateRunning)
+
+	// Output that the first viewer receives is retained for the replay ring.
+	if _, err := sh.WriteString("before-takeover\r\n"); err != nil {
+		t.Fatalf("shell write: %v", err)
+	}
+	p1.pump(func() bool { return bytes.Contains(p1.live.Bytes(), []byte("before-takeover")) }, 5*time.Second)
+
+	second := h.dialWS(t, created.ID)
+	p2 := newWSProbe(t, second)
+	hello2 := p2.expectHello(t, created.ID, terminal.StateRunning)
+	if !hello2.Session.Attached {
+		t.Fatalf("second attachment hello = %+v, want attached", hello2.Session)
+	}
+
+	// The first viewer is closed with 4001 and does not suspend the session.
+	if status := p1.pumpClose(5 * time.Second); status != terminal.CloseReplaced {
+		t.Fatalf("replaced close status = %d, want %d", status, terminal.CloseReplaced)
+	}
+	// Give the old read loop a moment to observe its close; a stale detach
+	// must not clear the new attachment or flip the state to suspended.
+	time.Sleep(150 * time.Millisecond)
+	live := h.getSession(t, created.ID)
+	if live.State != terminal.StateRunning || !live.Attached {
+		t.Fatalf("session after takeover = %+v, want running + attached", live)
+	}
+
+	// The new viewer's replay contains the pre-takeover output, and live
+	// output continues to it after the takeover.
+	if !bytes.Contains(p2.replay.Bytes(), []byte("before-takeover")) {
+		t.Fatalf("second viewer replay = %q, want earlier output", p2.replay.Bytes())
+	}
+	if _, err := sh.WriteString("after-takeover\r\n"); err != nil {
+		t.Fatalf("shell write after takeover: %v", err)
+	}
+	p2.pump(func() bool { return bytes.Contains(p2.live.Bytes(), []byte("after-takeover")) }, 5*time.Second)
+	// The replaced viewer never receives the new output.
+	if bytes.Contains(p1.live.Bytes(), []byte("after-takeover")) {
+		t.Fatalf("replaced viewer received output after takeover: %q", p1.live.Bytes())
+	}
+
+	_ = second.CloseNow()
+	h.waitSession(t, created.ID, func(v terminal.SessionView) bool { return v.State == terminal.StateSuspended })
+}
+
+// TestTerminalReplayTruncatedOnLargeOutput verifies the replay ring bound:
+// once a session has produced more than DUNLIN_TERMINAL_REPLAY_BYTES, a
+// reattach reports replay_truncated and the replay holds the newest bytes.
+func TestTerminalReplayTruncatedOnLargeOutput(t *testing.T) {
+	const replayBytes = 8192
+	h := newTerminalHarness(t, func(cfg *config.Config) {
+		cfg.TerminalReplayBytes = replayBytes
+		cfg.TerminalScrollbackLines = 50
+	})
+	created := h.createSession(t, nil)
+	sh := h.waitShell(t)
+
+	conn := h.dialWS(t, created.ID)
+	conn.SetReadLimit(1 << 20) // live output frames can exceed the 32 KiB library default
+	p := newWSProbe(t, conn)
+	p.expectHello(t, created.ID, terminal.StateRunning)
+
+	// Produce ~4x the replay budget with distinct markers at the start and the
+	// end, then wait for the last marker to arrive on the live stream.
+	firstMarker := "marker-first-"
+	lastMarker := "marker-last-"
+	payload := strings.Repeat("0123456789abcdef", 64) // 1 KiB per line
+	for i := 0; i < 32; i++ {
+		prefix := ""
+		if i == 0 {
+			prefix = firstMarker
+		}
+		marker := ""
+		if i == 31 {
+			marker = lastMarker
+		}
+		if _, err := sh.WriteString(prefix + marker + payload + "\r\n"); err != nil {
+			t.Fatalf("shell write %d: %v", i, err)
+		}
+	}
+	p.pump(func() bool { return bytes.Contains(p.live.Bytes(), []byte(lastMarker)) }, 5*time.Second)
+	_ = conn.CloseNow()
+	h.waitSession(t, created.ID, func(v terminal.SessionView) bool { return v.State == terminal.StateSuspended })
+
+	// Reattach: the hello reports truncation, the replay is bounded, it keeps
+	// the newest bytes and dropped the oldest.
+	conn2 := h.dialWS(t, created.ID)
+	conn2.SetReadLimit(1 << 20) // replay chunks are sent in 64 KiB frames
+	p2 := newWSProbe(t, conn2)
+	hello := p2.expectHello(t, created.ID, terminal.StateRunning)
+	if !hello.ReplayTruncated {
+		t.Fatalf("replay_truncated = false after %d+ bytes of output", 32*1024)
+	}
+	if hello.ReplayBytes > replayBytes {
+		t.Fatalf("replay_bytes = %d, want <= %d", hello.ReplayBytes, replayBytes)
+	}
+	if bytes.Contains(p2.replay.Bytes(), []byte(firstMarker)) {
+		t.Fatalf("replay still contains the oldest marker; ring did not drop old bytes")
+	}
+	if !bytes.Contains(p2.replay.Bytes(), []byte(lastMarker)) {
+		t.Fatalf("replay does not contain the newest marker (bytes=%d)", hello.ReplayBytes)
+	}
+	_ = conn2.CloseNow()
+}
+
 func TestTerminalGracefulShutdownAndNoRestartRecovery(t *testing.T) {
 	cfg := defaultTestConfig(t)
 	clock := newFakeClock()
