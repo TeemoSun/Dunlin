@@ -380,6 +380,16 @@ Dunlin 的界面是一间安静的海岸观测站：深色的主机侧栏像夜�
 - 密码/私钥/口令字段始终不显示已存值，只显示 "Replace" 入口与状态文字。
 - **主机密钥管理：** Servers 编辑表单中包含已固定主机密钥行（算法、SHA-256 指纹）与 `Forget host key` 危险动作；删除固定记录不会信任新密钥，用户仍需重新连接并确认。该入口是指纹不匹配时的正式恢复路径。
 
+### React 实现补充组件（正式前端）
+- **Dialog**：居中模态对话框沿用 12px 圆角 + 1px `--line-strong` 边框 + `--panel` 底与约 52% 墨色遮罩；打开时焦点移入并为 Tab 循环，Escape 与遮罩点击关闭（实现位于 `frontend/src/components/Dialog.tsx`），关闭后焦点回到触发元素；锁定后台滚动。用于一次性密钥/恢复码展示、主机指纹确认、删除/吊销确认等需要中断或保护焦点的动作。
+- **Checkbox / Permission grid**：7 项权限用两列 checkbox 网格（窄屏单列），`accent-color: var(--accent)`；选中态只改勾选本身，不整块填色。`Toggle`/`ThemeOptions` 与语言选择复用既有控件。
+- **Textarea field**：与 `.field`/`.input` 同款标签、说明与错误关联（`aria-describedby`）；用于备注、命令文本等多行输入；等宽输入仅在内容本身是代码/数据时使用。
+- **一次性信息对话框**：API Key 与 TOTP 恢复码只在创建/启用后的对话框里显示一次；使用等宽字体、分组展示与显式 Copy/Download 动作，并写明"仅显示一次，关闭后无法再查看"。不持久化、不重新请求 secret；关闭即丢弃。
+- **审计事件行**：表格行可展开 details（`<dl>` 键值），动作显示可读标签与原始动作名双行，未知动作保留原始字符串；结果用既有徽标；详情按纯文本渲染，不使用 `dangerouslySetInnerHTML`。
+- **主机密钥确认**：作为 Servers 页内的 Dialog 承载（host:port、算法、SHA-256、公钥、10 分钟有效期、Trust key and connect / Cancel），与 `hostkey-mismatch` 的并排对照布局一致；mismatch 不提供信任按钮，恢复路径为 Servers 里 Forget host key 后重测。
+- **设置分区**：Security 以改密、TOTP（setup → QR + setup key/URI → 6 位确认 → 恢复码一次展示 → 完成；关闭需密码 + 验证码/恢复码）、活跃会话（当前设备标记 + Revoke 确认）为顺序区块；Appearance/Language 复用既有组件；Account 只读展示用户名/角色/改密时间与登出。
+- **表单草稿**：保存失败保留用户输入并就地展示 `ApiError`（常见 code 映射为可读文案，未知 code 显示服务端 message）；凭据字段只显示存在性与掩码 + Replace/Remove，绝不回填已存值。
+
 ## Do's and Don'ts
 
 ### Do:
