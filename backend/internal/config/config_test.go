@@ -106,6 +106,10 @@ func TestLoadOverrides(t *testing.T) {
 		"DUNLIN_DATA_DIR":                        "/var/lib/dunlin",
 		"DUNLIN_DB_PATH":                         "/var/lib/dunlin/custom.db",
 		"DUNLIN_LOG_LEVEL":                       "DEBUG",
+		"DUNLIN_LOG_FILE":                        "/var/log/dunlin/dunlin.log",
+		"DUNLIN_LOG_MAX_SIZE":                    "20MB",
+		"DUNLIN_LOG_MAX_BACKUPS":                 "7",
+		"DUNLIN_LOG_COMPRESS":                    "true",
 		"DUNLIN_PUBLIC_URL":                      "https://Dunlin.Example.com/",
 		"DUNLIN_TRUSTED_PROXIES":                 "127.0.0.1, 10.0.0.0/8,::1",
 		"DUNLIN_COOKIE_SECURE":                   "true",
@@ -154,6 +158,10 @@ func TestLoadOverrides(t *testing.T) {
 		{"DataDir", cfg.DataDir, "/var/lib/dunlin"},
 		{"DBPath", cfg.DBPath, "/var/lib/dunlin/custom.db"},
 		{"LogLevel", cfg.LogLevel, slog.LevelDebug},
+		{"LogFile", cfg.LogFile, "/var/log/dunlin/dunlin.log"},
+		{"LogMaxSize", cfg.LogMaxSize, int64(20_000_000)},
+		{"LogMaxBackups", cfg.LogMaxBackups, 7},
+		{"LogCompress", cfg.LogCompress, true},
 		{"PublicURL", cfg.PublicURL, "https://dunlin.example.com"},
 		{"CookieSecure", cfg.CookieSecure, "true"},
 		{"SessionTTL", cfg.SessionTTL, 24 * time.Hour},
@@ -208,6 +216,114 @@ func TestLoadDBPathDefaultsFromDataDir(t *testing.T) {
 	}
 	if cfg.DBPath != "/srv/dunlin/dunlin.db" {
 		t.Errorf("DBPath = %q", cfg.DBPath)
+	}
+}
+
+func TestLogDefaults(t *testing.T) {
+	cfg, err := LoadFrom(lookup(requireKeyEnv(nil)))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.LogFile != "" {
+		t.Errorf("LogFile default = %q, want empty (stdout)", cfg.LogFile)
+	}
+	if cfg.LogMaxSize != 50<<20 {
+		t.Errorf("LogMaxSize default = %d, want %d", cfg.LogMaxSize, 50<<20)
+	}
+	if cfg.LogMaxBackups != 5 {
+		t.Errorf("LogMaxBackups default = %d, want 5", cfg.LogMaxBackups)
+	}
+	if cfg.LogCompress {
+		t.Error("LogCompress default = true, want false")
+	}
+}
+
+func TestLogFileValidation(t *testing.T) {
+	// A file path alone is enough and uses the rotation defaults.
+	cfg, err := LoadFrom(lookup(requireKeyEnv(map[string]string{
+		"DUNLIN_LOG_FILE": "  /tmp/dunlin.log  ",
+	})))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.LogFile != "/tmp/dunlin.log" {
+		t.Errorf("LogFile = %q, want trimmed path", cfg.LogFile)
+	}
+	if cfg.LogMaxSize != 50<<20 || cfg.LogMaxBackups != 5 || cfg.LogCompress {
+		t.Errorf("rotation defaults changed: %+v", cfg)
+	}
+
+	// Zero backups is allowed and means "do not keep old files".
+	if _, err := LoadFrom(lookup(requireKeyEnv(map[string]string{
+		"DUNLIN_LOG_FILE":        "/tmp/dunlin.log",
+		"DUNLIN_LOG_MAX_BACKUPS": "0",
+		"DUNLIN_LOG_MAX_SIZE":    "1MiB",
+		"DUNLIN_LOG_COMPRESS":    "false",
+	}))); err != nil {
+		t.Errorf("valid log config rejected: %v", err)
+	}
+
+	bad := []struct{ key, value string }{
+		{"DUNLIN_LOG_FILE", "   "},
+		{"DUNLIN_LOG_MAX_SIZE", "0"},
+		{"DUNLIN_LOG_MAX_SIZE", "-1MB"},
+		{"DUNLIN_LOG_MAX_SIZE", "1KB"},
+		{"DUNLIN_LOG_MAX_SIZE", "2GiB"},
+		{"DUNLIN_LOG_MAX_SIZE", "lots"},
+		{"DUNLIN_LOG_MAX_SIZE", "10XB"},
+		{"DUNLIN_LOG_MAX_SIZE", "1.5MB"},
+		{"DUNLIN_LOG_MAX_SIZE", "999999999999999999999999"},
+		{"DUNLIN_LOG_MAX_BACKUPS", "-1"},
+		{"DUNLIN_LOG_MAX_BACKUPS", "1001"},
+		{"DUNLIN_LOG_MAX_BACKUPS", "five"},
+		{"DUNLIN_LOG_COMPRESS", "sometimes"},
+	}
+	for _, c := range bad {
+		t.Run(c.key+"="+c.value, func(t *testing.T) {
+			env := requireKeyEnv(map[string]string{"DUNLIN_LOG_FILE": "/tmp/dunlin.log"})
+			env[c.key] = c.value
+			_, err := LoadFrom(lookup(env))
+			if err == nil {
+				t.Fatalf("%s=%q was accepted, want a validation error", c.key, c.value)
+			}
+			if !strings.Contains(err.Error(), c.key) {
+				t.Errorf("error %q does not name %q", err, c.key)
+			}
+		})
+	}
+}
+
+func TestParseByteSize(t *testing.T) {
+	good := []struct {
+		in   string
+		want int64
+	}{
+		{"1024", 1024 << 20}, // bare number = MiB
+		{"1", 1 << 20},
+		{"50MB", 50_000_000},
+		{"20MiB", 20 << 20},
+		{"20mib", 20 << 20},
+		{"2GB", 2_000_000_000},
+		{"1GiB", 1 << 30},
+		{"512KB", 512_000},
+		{"64KiB", 64 << 10},
+		{"2048B", 2048},
+		{" 10 MB ", 10_000_000},
+	}
+	for _, c := range good {
+		got, err := parseByteSize(c.in)
+		if err != nil {
+			t.Errorf("parseByteSize(%q): %v", c.in, err)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("parseByteSize(%q) = %d, want %d", c.in, got, c.want)
+		}
+	}
+	for _, in := range []string{"", " ", "abc", "MB", "10XB", "1.5MB", "-5MB", "999999999999999999999999", "10 M B"} {
+		if got, err := parseByteSize(in); err == nil {
+			t.Errorf("parseByteSize(%q) = %d, want an error", in, got)
+		}
 	}
 }
 
