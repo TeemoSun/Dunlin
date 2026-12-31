@@ -261,23 +261,29 @@ with retry; auth screens are not faked.
 
 ## Embedding in the Go binary
 
-The built assets are embedded and served by the Go backend (`backend/internal/webui`,
-`make build` / Docker). The current flow is:
+The built assets are embedded and served by the Go backend
+(`backend/internal/webui`, `make build` / Docker). The flow:
 
 1. `npm run build` in `frontend/` → `frontend/dist/` (hashed JS/CSS, `fonts/`,
    `theme-init.js`, `mark.svg`, `index.html`).
-2. Copy or embed `dist/` with `go:embed` (or point the embed at
-   `frontend/dist`); serve `index.html` for `/` and for any non-`/api`,
-   non-`/healthz` path so client-side routes survive a refresh, while keeping
-   `/assets/*`, `/fonts/*`, `/theme-init.js`, `/mark.svg` served with their real
-   content and long cache headers. Unknown `/api/...` paths must keep returning
-   JSON 404s, not `index.html`.
-3. Keep the existing CSP and security headers. `index.html` references only
-   self-hosted assets.
-4. No `base` change is needed: the build uses `base: '/'` and assumes the app is
-   served from the deployment root (sub-path deployments are not supported).
+2. From the repository root, `make build` runs `make sync-web`, which copies
+   `frontend/dist/` into `backend/internal/webui/dist/` (the `go:embed`
+   directory; only `.gitkeep` is tracked) and builds the single binary
+   `./dunlin`. `make frontend && make build` does the same explicitly, and
+   `make build` builds the front-end automatically when `dist/` is missing.
+3. The Go server serves `index.html` for `/` and every non-`/api`,
+   non-`/healthz` path so client-side routes survive a refresh, while
+   `/assets/*`, `/fonts/*`, `/theme-init.js` and `/mark.svg` are served with
+   their real content and cache headers. Unknown `/api/...` paths keep returning
+   JSON 404s. The Dockerfile runs the same Vite build in a Node stage and
+   embeds the result; the runtime image has no Node.
+4. A binary built from a clean checkout without `make build` serves an
+   explanatory "frontend not built" placeholder page (it never fakes the app).
+5. The existing CSP and security headers are unchanged: no `unsafe-inline`,
+   no `unsafe-eval`, no `<style>` or inline scripts in `index.html`.
 
-The repo's `Dockerfile`/Go embed work is not part of this phase.
+No `base` change is needed: the build uses `base: '/'` and assumes the app is
+served from the deployment root (sub-path deployments are not supported).
 
 ## Tests
 
