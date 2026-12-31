@@ -35,6 +35,7 @@ backend/
 │   ├── hosts/                  # 主机/分组/凭据/known_hosts 业务服务、校验、测试与审计
 │   ├── hoststore/              # hosts/host_groups/known_hosts 数据访问
 │   ├── httpapi/                # 路由、中间件、handler、JSON 响应（含 API Key 管理 API 与 Agent API/Bearer 中间件）
+│   ├── logging/                # JSON slog logger 构建 + 可选的按大小轮转文件 writer（备份上限/gzip）
 │   ├── metricstore/            # 监控时序数据访问：样本/进程快照/状态、分桶聚合、按批清理
 │   ├── monitoring/             # 监控：POSIX 采集脚本、解析、后台调度/退避/并发、读取服务
 │   ├── secretbox/              # AES-256-GCM 加密封装（TOTP secret、主机凭据）
@@ -157,6 +158,10 @@ CGO_ENABLED=0 go build -o ./bin/dunlin ./cmd/dunlin
 | `DUNLIN_DATA_DIR` | `./data` | 数据目录；启动时创建（0700）。当前仅用于存放默认数据库文件。 |
 | `DUNLIN_DB_PATH` | `$DUNLIN_DATA_DIR/dunlin.db` | SQLite 文件路径；父目录会自动创建（0700），数据库文件权限设为 0600（尽力而为）。 |
 | `DUNLIN_LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error`。 |
+| `DUNLIN_LOG_FILE` | 空 | 可选的文件日志路径。**留空（默认）保持输出到 stdout**（Docker/systemd 推荐）；设置后同一份 JSON 结构化日志改写入该文件并按大小轮转。父目录必须存在（不会自动创建）；无法打开时进程启动失败并在 stderr 报错，不会静默丢日志。 |
+| `DUNLIN_LOG_MAX_SIZE` | `50MiB` | `DUNLIN_LOG_FILE` 的单文件轮转阈值（1024 B–1 GiB）。可写 `50MB`（十进制）或 `50MiB`（二进制），也可写裸整数，裸整数按 MiB 计（如 `20` = 20 MiB）。每次写入前检查，达到阈值即滚动；单条记录超过阈值时整条写入、文件可短暂超出阈值一条记录。 |
+| `DUNLIN_LOG_MAX_BACKUPS` | `5` | 保留的旧日志文件个数（0–1000）；`0` 表示不保留旧文件，滚动时直接丢弃旧内容。 |
+| `DUNLIN_LOG_COMPRESS` | `false` | `true` 时旧文件压缩为 `.gz`（`dunlin.log.1.gz` …）；默认不压缩。 |
 | `DUNLIN_PUBLIC_URL` | 空 | 浏览器实际访问的源，如 `https://dunlin.example.com`。设置后 **Origin 校验只接受该源**，并按它决定 Secure Cookie 与 HSTS；留空则按 `Host` + 请求协议推导。不得包含路径、查询串或 userinfo（不支持子路径部署）。 |
 | `DUNLIN_TRUSTED_PROXIES` | 空 | 逗号分隔的反向代理 IP 或 CIDR（如 `127.0.0.1,10.0.0.0/8,::1`）。只有直连对端属于该列表时，才信任 `X-Forwarded-For` 与 `X-Forwarded-Proto`。留空表示**一律不信任**转发头。 |
 | `DUNLIN_COOKIE_SECURE` | `auto` | `auto`：请求为 HTTPS（TLS、受信代理的 `X-Forwarded-Proto: https`，或 `DUNLIN_PUBLIC_URL` 为 https）时给 Cookie 加 `Secure`；`true`/`false` 强制开关。 |
@@ -743,13 +748,44 @@ SSH 会话与连接。输出每路默认上限 1 MiB（最大 4 MiB），超出�
 
 ### 日志
 
-- 使用 `log/slog` JSON handler 写到标准输出；启动、请求访问日志（`msg: "http request"`）、错误与关闭日志都是结构化 JSON。
+- 使用 `log/slog` JSON handler；启动、请求访问日志（`msg: "http request"`）、错误与关闭日志都是结构化 JSON。
+  默认写到**标准输出**；设置 `DUNLIN_LOG_FILE` 后同一份日志写入该文件（格式、字段与级别不变）。
 - 访问日志只包含：`request_id`、`method`、`path`（不含查询串）、`status`、`duration_ms`、`bytes`、`ip`；
   **不记录**请求体、请求头、Cookie、Authorization、查询串或用户名。`/healthz` 不写访问日志以避免探针刷屏。
 - 每个请求生成新的 `X-Request-ID`（忽略客户端传入值），同时写入响应头、日志与审计 `request_id`。
 - 不记录密码、TOTP secret、恢复码、会话令牌、CSRF token、`DUNLIN_ENCRYPTION_KEY` 或 `DUNLIN_SETUP_TOKEN`；
   集成测试 `TestSecretsNotLoggedOrStoredInPlaintext` 会断言日志和数据库里都不出现这些值。
-- 日志轮转（J13）尚未实现：当前写 stdout，请由容器运行时/进程管理器负责轮转。
+
+#### 文件日志与轮转（J13）
+
+默认仍是 stdout。**Docker / systemd 部署继续推荐 stdout**，由容器运行时或 journald 负责收集与轮转；
+`DUNLIN_LOG_FILE` 主要面向直接运行二进制的场景（没有外部日志收集时避免文件无限增长）。
+
+- **启用**：设置 `DUNLIN_LOG_FILE=/path/to/dunlin.log`。父目录必须已存在且可写（Dunlin 不会自动创建日志目录）；
+  文件以追加方式打开（已有日志保留），权限 `0600`。
+- **失败处理**：明确配置了文件但无法打开（目录不存在、权限不足、路径是目录等）时**进程启动失败**，
+  stderr 输出 `dunlin: open log output: ...` 并以非零状态退出（不降级到 stdout，避免静默丢日志）。
+  通过 `DUNLIN_LOG_LEVEL` 的非法值等配置错误同样在启动时报错。
+- **轮转**：按大小滚动，阈值为 `DUNLIN_LOG_MAX_SIZE`（默认 50 MiB）。每次写日志前检查，若本次写入会使文件超过阈值，
+  先将当前文件重命名为 `.1`，旧的 `.1` → `.2`、`.2` → `.3` …，保留 `DUNLIN_LOG_MAX_BACKUPS`（默认 5）个旧文件，
+  最旧的被删除；`DUNLIN_LOG_MAX_BACKUPS=0` 时不保留旧文件，滚动时直接删除旧内容。
+  单条记录大于阈值时整条写入（当前文件可短暂超过阈值一条记录），下次写入时滚动。
+- **命名**：活动文件 `dunlin.log`，最新旧文件 `dunlin.log.1`，依次 `.2`、`.3` …；数字越小越新。
+  `DUNLIN_LOG_COMPRESS=true` 时旧文件以 gzip 保存为 `dunlin.log.1.gz` 等（压缩是尽力而为：压缩失败时保留未压缩的 `.N`
+  文件，不影响后续轮转）。
+- **不按时间删除**：没有“保留 N 天/按 mtime 删除”的配置（`DUNLIN_LOG_MAX_AGE` 本版未实现）；
+  旧文件只按 `DUNLIN_LOG_MAX_BACKUPS` 的数量上限删除。需要按时间清理请使用外部工具。
+- **并发与多进程**：写入在进程内用互斥锁串行化（slog 并发写安全）；**不支持多个进程写同一个日志文件**
+  （多个 Dunlin 实例应各自使用不同文件，或改用 stdout 由运行时分发）。轮转仅在本进程内协调。
+- **优雅退出**：收到 SIGINT/SIGTERM 后最后一条 `shutdown complete` 仍写入日志，随后对活动文件 `Sync` + `Close`；
+  关闭失败会向 stderr 报告但不覆盖服务关闭结果。stdout 模式下不额外关闭标准输出。
+- **实现**：`internal/logging` 的 `Writer`（`io.Writer`）实现了按大小轮转、备份上限、可选 gzip 与重开后继续追加；
+  `NewLogger` 统一构建 JSON slog logger。落盘仍由 `slog.NewJSONHandler` 完成。
+- **遗留文件**：轮转时扫描日志目录中同前缀的编号备份；会清理中断压缩留下的 `.gz.tmp`，
+  同一编号同时存在 `.N` 与 `.N.gz` 时以未压缩的完整文件为准（重新压缩）。不影响其他文件。
+- **测试**：`internal/logging` 单测覆盖默认 stdout、文件 JSON、按大小轮转、备份上限与删除最旧、`MAX_BACKUPS=0`、
+  压缩与重开、超大单条记录、乱序/遗留备份清理、并发写入（`-race`）、关闭幂等与 flush、打开失败
+  （目录不存在/路径为目录/只读目录）；`internal/config` 覆盖默认值、覆盖值、非法值与字节单位解析。
 
 ### 安全响应头
 
@@ -997,6 +1033,10 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建（干净 checkout 得到占位页
 - 单元测试覆盖配置解析与校验、迁移幂等/约束、AES-GCM 加解密、TOTP RFC 6238 向量与重放窗口、
   Argon2id 哈希/校验、恢复码生成与规范化、失败限速器、Origin/客户端 IP/WebSocket 同源与 Cookie/CSP 辅助逻辑、
   主机密钥 ID/pending token 签名与过期、sshconn 的认证/主机密钥/代理/跳板机/超时行为。
+- 日志：`internal/logging` 单测覆盖默认 stdout 输出 JSON、文件追加写入、按大小轮转（`.1`/`.2`、备份上限与删除最旧、
+  `MAX_BACKUPS=0`）、gzip 压缩与重开、超大单条记录、遗留/重复备份清理、并发写（`-race`）、关闭幂等与 flush、
+  以及打开失败（目录不存在/路径为目录/只读目录）；`internal/config` 覆盖 `DUNLIN_LOG_*` 默认值、覆盖值、非法值
+  与字节单位解析（`MB`/`MiB`/裸整数）。
 - 测试不访问外网（仅回环地址上的进程内服务）；`go test ./...` 在数秒到十几秒内完成。生产默认 Argon2 参数
   （64 MiB）下登录约百毫秒级，测试通过注入参数降低开销，不改生产默认。
 - `go test -race ./internal/terminal/ ./internal/app/ -run 'TestTerminal|TestSnap|TestReplay|TestOutQueue|TestBuildInitial|TestNormalize|TestViewFrom'`
@@ -1057,7 +1097,7 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建（干净 checkout 得到占位页
 | 类型/时间 | DB Unix 秒；API RFC3339 UTC（秒精度） | SQLite 简单、可比较；API 对前端友好 |
 | 错误响应 | 稳定 `error.code` + 英文 `message`；内部错误统一 500 不泄露细节 | 前端可按 code 做 i18n；不暴露内部状态 |
 | 请求体 | 仅 JSON、1 MiB 上限、拒绝未知字段与尾随数据、要求 `Content-Type: application/json` | 减少解析歧义与 DoS 面；表单 CSRF 无法直接命中 JSON 接口 |
-| 日志 | `slog` JSON 到 stdout；不记录 body/headers/cookie/query | 结构化、可被采集；隐私与秘密安全 |
+| 日志 | `slog` JSON 默认到 stdout（Docker/systemd 推荐）；可选 `DUNLIN_LOG_FILE` 按大小轮转（50 MiB / 5 个备份 / 可选 gzip）；不记录 body/headers/cookie/query | 结构化、可被采集；直接运行二进制时文件不会无限增长；隐私与秘密安全 |
 | 依赖范围 | `modernc.org/sqlite`、`golang.org/x/crypto`、`charm.land/cvt`、`github.com/coder/websocket`、`github.com/pkg/sftp`（及其小体积传递依赖） | 最小可行依赖面；均为宽松许可（MIT/ISC/BSD/Apache 类，已复核） |
 | SFTP 客户端/测试服务端 | `github.com/pkg/sftp v1.13.13`（BSD-2-Clause，间接依赖 `github.com/kr/fs` BSD-3-Clause） | 纯 Go 的标准 SFTP v3 实现，支持流式、Range `Seek`、`posix-rename`；不引入第二套 SSH/SFTP 协议栈。测试服务端复用同一库，生产只链接客户端 |
 | SFTP 传输模型 | 客户端驱动：每个请求一条 SSH/SFTP 连接，流式 HTTP；无服务端任务队列 | 无状态、无跨重启恢复、无后台重试/调度（未批准）；取消=断开，重试=重新请求，进度由浏览器观察；服务端只提供并发背压与 Range/ETag |
@@ -1132,7 +1172,7 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建（干净 checkout 得到占位页
 - known_hosts 只保存一个密钥/地址（以主机当前协商到的算法为准）；没有“按算法多密钥”或 hashed known_hosts；
   更换地址不会迁移旧固定记录，需要手动清理。
 - 修改代理地址/端口/用户名不会自动清除旧代理密码；关闭代理会清除。
-- 审计日志保留期与清理、审计导出；日志轮转。
+- 审计日志保留期与清理、审计导出；日志文件的按时间清理（`DUNLIN_LOG_MAX_AGE` 未实现，旧文件只按数量保留）。
 - 密钥轮换；管理员密码/恢复码丢失后的 CLI 重置（当前需恢复数据库或使用 `DUNLIN_UNLOCK_ON_START` 解除锁定；
   恢复码全部丢失且 TOTP 仍启用时无法重新绑定 TOTP）；主机凭据全部丢失时只能通过重新录入恢复。
 - 代理头只支持 `X-Forwarded-For` / `X-Forwarded-Proto`；不读取 `X-Forwarded-Host`、`X-Real-IP`。

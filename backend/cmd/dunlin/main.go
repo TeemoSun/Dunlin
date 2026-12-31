@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/teemosun/dunlin/backend/internal/app"
 	"github.com/teemosun/dunlin/backend/internal/config"
+	"github.com/teemosun/dunlin/backend/internal/logging"
 )
 
 func main() {
@@ -31,7 +31,23 @@ func run() error {
 		return err
 	}
 
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	logger, logCloser, err := logging.NewLogger(logging.LoggerOptions{
+		Level:      cfg.LogLevel,
+		File:       cfg.LogFile,
+		MaxSize:    cfg.LogMaxSize,
+		MaxBackups: cfg.LogMaxBackups,
+		Compress:   cfg.LogCompress,
+	})
+	if err != nil {
+		return fmt.Errorf("open log output: %w", err)
+	}
+	// Close the log file after the final log line below; failure to flush must
+	// not mask the shutdown result, so report it to stderr as well.
+	defer func() {
+		if err := logCloser.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "dunlin: close log output: %v\n", err)
+		}
+	}()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -61,6 +77,7 @@ func run() error {
 
 	logger.Info("dunlin started",
 		"addr", listener.Addr().String(),
+		"log_file", cfg.LogFile,
 		"data_dir", cfg.DataDir,
 		"db_path", cfg.DBPath,
 		"public_url", cfg.PublicURL,

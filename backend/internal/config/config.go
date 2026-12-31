@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/teemosun/dunlin/backend/internal/logging"
 )
 
 // EnvPrefix is prepended to every environment variable Dunlin reads.
@@ -42,6 +44,15 @@ type Config struct {
 	DataDir    string
 	DBPath     string
 	LogLevel   slog.Level
+	// LogFile is the optional JSON log file path. Empty (the default) keeps
+	// logging on stdout.
+	LogFile string
+	// LogMaxSize is the rotation threshold for LogFile, in bytes.
+	LogMaxSize int64
+	// LogMaxBackups is how many rotated files to keep (0 keeps none).
+	LogMaxBackups int
+	// LogCompress gzips rotated backups.
+	LogCompress bool
 
 	// PublicURL is the canonical browser-facing origin (scheme://host[:port]),
 	// without a trailing slash. Empty means "derive from the request".
@@ -165,6 +176,10 @@ func Default() Config {
 		DataDir:                      "./data",
 		DBPath:                       "",
 		LogLevel:                     slog.LevelInfo,
+		LogFile:                      "",
+		LogMaxSize:                   logging.DefaultMaxSize,
+		LogMaxBackups:                logging.DefaultMaxBackups,
+		LogCompress:                  false,
 		PublicURL:                    "",
 		TrustedProxies:               nil,
 		CookieSecure:                 "auto",
@@ -271,6 +286,37 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		default:
 			return cfg, errors.New("DUNLIN_LOG_LEVEL must be one of debug, info, warn, error")
 		}
+	}
+
+	if v, ok := get("LOG_FILE"); ok {
+		cfg.LogFile = strings.TrimSpace(v)
+		if cfg.LogFile == "" {
+			return cfg, errors.New("DUNLIN_LOG_FILE must not be blank")
+		}
+	}
+
+	if v, ok := get("LOG_MAX_SIZE"); ok {
+		parsed, err := parseByteSize(v)
+		if err != nil || parsed < 1024 || parsed > 1<<30 {
+			return cfg, errors.New("DUNLIN_LOG_MAX_SIZE must be a byte size between 1024 and 1073741824, for example 50MB or 20MiB")
+		}
+		cfg.LogMaxSize = parsed
+	}
+
+	if v, ok := get("LOG_MAX_BACKUPS"); ok {
+		parsed, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil || parsed < 0 || parsed > 1000 {
+			return cfg, errors.New("DUNLIN_LOG_MAX_BACKUPS must be an integer between 0 and 1000")
+		}
+		cfg.LogMaxBackups = parsed
+	}
+
+	if v, ok := get("LOG_COMPRESS"); ok {
+		parsed, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return cfg, errors.New("DUNLIN_LOG_COMPRESS must be true or false")
+		}
+		cfg.LogCompress = parsed
 	}
 
 	if v, ok := get("PUBLIC_URL"); ok {
@@ -529,6 +575,45 @@ func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
 		return nil, errors.New("must list at least one IP address or CIDR")
 	}
 	return out, nil
+}
+
+// parseByteSize parses a log rotation size such as "50MB", "20MiB", "1GB" or
+// a bare integer meaning MiB. Binary suffixes (KiB/MiB/GiB) use 1024 and
+// decimal suffixes (KB/MB/GB) use 1000. A "B" suffix means bytes. Sizes are
+// validated against a lower/upper bound by the caller.
+func parseByteSize(raw string) (int64, error) {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	if s == "" {
+		return 0, errors.New("empty size")
+	}
+	mult := int64(1 << 20) // Bare numbers are MiB.
+	units := []struct {
+		suffix string
+		mult   int64
+	}{
+		{"KIB", 1 << 10},
+		{"MIB", 1 << 20},
+		{"GIB", 1 << 30},
+		{"KB", 1000},
+		{"MB", 1000 * 1000},
+		{"GB", 1000 * 1000 * 1000},
+		{"B", 1},
+	}
+	for _, u := range units {
+		if strings.HasSuffix(s, u.suffix) {
+			s = strings.TrimSpace(strings.TrimSuffix(s, u.suffix))
+			mult = u.mult
+			break
+		}
+	}
+	value, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid size %q", raw)
+	}
+	if value < 0 || value > (1<<62)/mult {
+		return 0, fmt.Errorf("size %q is out of range", raw)
+	}
+	return value * mult, nil
 }
 
 func parseEncryptionKey(raw string) ([]byte, error) {
