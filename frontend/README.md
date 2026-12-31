@@ -34,8 +34,10 @@ npm test             # Vitest + Testing Library (jsdom), mocked fetch
 ```
 
 The production build is a static `dist/` (index.html, hashed JS/CSS, fonts,
-`theme-init.js`, `mark.svg`). It expects the Go backend to serve it from the
-same origin under `/`; see [Embedding in the Go binary](#embedding-in-the-go-binary).
+`theme-init.js`, `mark.svg`). It is served by the Go backend from the same
+origin under `/`; run `make build` from the repository root (or use the Docker
+image) to embed the built bundle. See
+[Embedding in the Go binary](#embedding-in-the-go-binary).
 
 ## Design system landing
 
@@ -259,8 +261,8 @@ with retry; auth screens are not faked.
 
 ## Embedding in the Go binary
 
-Phase 2 (lead-owned) will embed the built assets and serve them from the Go
-backend:
+The built assets are embedded and served by the Go backend (`backend/internal/webui`,
+`make build` / Docker). The current flow is:
 
 1. `npm run build` in `frontend/` → `frontend/dist/` (hashed JS/CSS, `fonts/`,
    `theme-init.js`, `mark.svg`, `index.html`).

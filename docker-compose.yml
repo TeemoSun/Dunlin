@@ -1,4 +1,4 @@
-# Dunlin 部署示例（当前阶段仅 API 服务）。
+# Dunlin 部署示例（镜像内已包含 Go 服务端与内嵌前端）。
 #
 # 用法：
 #   export DUNLIN_ENCRYPTION_KEY="$(cat /path/to/dunlin-key)"   # 必填，见 docs/deployment.md
