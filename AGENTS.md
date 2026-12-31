@@ -68,11 +68,11 @@
 ## 前端与设计约定
 
 - 已确认的视觉方向是 **Tideline**（潮位站 / 现场记录）：深海松石色侧栏、海图纸浅色与夜航深色主题、Archivo + JetBrains Mono、缺口圆环品牌标记与 `Session rejoined` 条带。参考 `design/demo/`。
-- 颜色、字体、间距等 token 在 `design/demo/styles.css`；正式 React 实现前须先写 `DESIGN.md`，不要把 demo 的 CSS 直接整段搬成组件样式。
+- 颜色、字体、间距等 token 在 `DESIGN.md`（并以 `design/demo/styles.css` 为已确认的视觉稿参考）；正式 React 实现已启动（`frontend/`），不要把 demo 的 CSS 直接整段搬成组件样式。
 - 字体为自托管 WOFF2，许可证文件在 `design/demo/assets/fonts/`；不要删除 OFL 文件。不要依赖未验证的 CDN。
 - Demo 中所有数据必须标记为合成示例；不要把演示值当作真实指标或业绩。未接后端的表单/按钮需要在 README 或汇报中指明。
 - 已设计页面：终端工作台、Files（含文件详情与传输队列）、Monitor、Servers CRUD、API Keys、Audit log、Settings；认证流程（登录 / 首次初始化 / TOTP 绑定与验证 / 恢复码 / 主机指纹确认与指纹变化）、会话列表与关闭标签确认、SFTP 文件操作与传输队列、空状态与错误状态。设计规范见 `DESIGN.md`。
-- 正式 React 前端尚未开始；新页面须沿用 `DESIGN.md` 的 token 与组件约定，并同步更新该文件。
+- 新页面须沿用 `DESIGN.md` 的 token 与组件约定，并同步更新该文件与 `frontend/README.md`；构建产物不提交。
 - 修改 UI 后做渲染检查：桌面 1440×900 与手机 390×844 至少各看一次，检查亮/暗主题；运行
   `~/.agents/skills/impeccable/scripts/impeccable detect --json design/demo/index.html design/demo/styles.css design/demo/app.js`
   目标为 0 条可修复发现；新增/修改的状态要截图确认。
