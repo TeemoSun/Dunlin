@@ -1,3 +1,8 @@
 /bin/
 /data/
 /dunlin
+
+# Generated front-end bundle (make sync-web / Docker build); only the
+# placeholder .gitkeep is tracked. See internal/webui.
+/internal/webui/dist/*
+!/internal/webui/dist/.gitkeep

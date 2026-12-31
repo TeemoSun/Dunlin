@@ -1,8 +1,9 @@
 # Dunlin 部署
 
 本文说明 Docker 镜像、GitHub Actions 构建、Docker Compose 示例、反向代理、健康检查与备份。
-当前处于 M1（核心终端）阶段：**镜像只包含 Go API 服务**（`/api/v1/...` 与 `/healthz`），
-尚未内嵌 React 前端，根路径没有可用的浏览器页面；登录页、主机管理等界面会在后续阶段加入。
+镜像包含 Go 后端与**内嵌的 React 前端**：同一个二进制、同一来源（`https://<你的域名>/`）提供界面与
+`/api/v1/...`；镜像构建阶段用 Node 24 从当前 `frontend/` 源码真实构建前端并嵌入，运行阶段没有 Node。
+前端仍在分阶段交付，部分页面可能显示占位视图（见 [frontend/README.md](../frontend/README.md)）。
 
 所有配置都通过 `DUNLIN_*` 环境变量注入；程序**不读取**任何配置文件。完整变量表见
 [backend/README.md](../backend/README.md)，接口约定见 [backend/API.md](../backend/API.md)。
@@ -14,7 +15,7 @@
 - 运行时：Alpine，非 root 用户 `dunlin`（uid/gid `10001`），数据目录 `/data`（`VOLUME`）。
 - 入口：`docker/entrypoint.sh`。未设置 `DUNLIN_LISTEN_ADDR` 时设为 `0.0.0.0:${PORT:-8080}`，
   然后 `exec` 二进制。容器内默认监听所有网卡，由 `-p` 或 Compose 的端口映射决定对外暴露。
-- 镜像内没有 Node/npm、编译工具、curl 或 sqlite3；健康检查使用 BusyBox 自带的 `wget`。
+- 镜像内没有 Node/npm、编译工具、curl 或 sqlite3（前端在构建阶段编译进二进制）；健康检查使用 BusyBox 自带的 `wget`。
 - 已安装 `ca-certificates`（出站 TLS，例如 HTTP 代理的 CONNECT/TLS）；MIT 许可证副本位于
   `/usr/share/licenses/dunlin/LICENSE`。
 
@@ -36,7 +37,8 @@
 ### GitHub Actions 与 GHCR
 
 - 触发：push 到 `main`、推送 `v*.*.*` 标签、手动 `workflow_dispatch`；针对 `main` 的 PR 在改动
-  Dockerfile、`.dockerignore`、`docker/`、`backend/` 或该 workflow 时只构建验证，不登录、不推送。
+  Dockerfile、`.dockerignore`、`docker/`、`backend/`、`frontend/`、`scripts/`、`Makefile` 或该 workflow
+  时只构建验证，不登录、不推送（前端改动也会真实走一遍 Node 构建阶段）。
 - 权限：`contents: read`、`packages: write`；登录 GHCR 使用 `${{ github.actor }}` 与
   `${{ secrets.GITHUB_TOKEN }}`，不需要额外配置 PAT。
 - 仅构建 `linux/amd64`，使用 GitHub Actions 缓存（`type=gha`）。产物推送到
@@ -58,10 +60,33 @@
 docker build --platform linux/amd64 -t dunlin:local .
 # 或
 docker buildx build --platform linux/amd64 -t dunlin:local --load .
+# 或（等价，带本地标签）
+make docker
 ```
 
-构建阶段需要下载 Go 模块并安装 Alpine 软件包（`ca-certificates`）。网络受限时可使用 Docker 预定义的
-代理构建参数，例如 `--build-arg HTTPS_PROXY=http://<proxy>:<port>`；代理地址不会写进 Dockerfile 或镜像。
+Dockerfile 是多阶段构建：
+
+1. **web 阶段**（`node:24-alpine`）：只复制 `frontend/package.json`、`package-lock.json` 后
+   `npm ci`（复用 npm 缓存层），再复制 `frontend/index.html`、`src/`、`public/` 与 Vite/TS 配置，
+   运行 `npm run build` 生成 `dist/`（index.html、哈希 JS/CSS、字体、`theme-init.js`、`mark.svg`）。
+2. **build 阶段**（`golang:1.27-alpine`）：复制 Go 模块与源码，用 web 阶段的 `dist/` 覆盖
+   `backend/internal/webui/dist/`，再 `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"`。
+   镜像里的前端一定来自当前 `frontend/` 源码，不依赖仓库中可能残留的旧嵌入产物。
+3. **runtime 阶段**（`alpine:3.25`）：只复制二进制、entrypoint/healthcheck 脚本与 MIT 许可证；
+   非 root uid 10001、`/data`（0700）、`HEALTHCHECK`、`EXPOSE 8080` 与既有约定一致，没有 Node。
+
+构建阶段需要下载 npm 包、Go 模块并安装 Alpine 软件包（`ca-certificates`）。网络受限时可使用 Docker
+预定义的代理构建参数（不写进 Dockerfile 或镜像），例如：
+
+```bash
+docker build --platform linux/amd64 -t dunlin:local \
+  --build-arg HTTP_PROXY=http://<proxy>:<port> \
+  --build-arg HTTPS_PROXY=http://<proxy>:<port> \
+  --build-arg NO_PROXY=localhost,127.0.0.1 .
+```
+
+`npm ci` 会打印 esbuild postinstall 未允许执行的警告；Vite 构建在该环境下正常（已实测），无需处理。
+`node:24-alpine` 镜像首次构建需从 Docker Hub 拉取；内网环境请先在可联网机器上预拉取或使用镜像源。
 
 ## 2. 加密主密钥
 
@@ -137,7 +162,8 @@ curl -fsS http://127.0.0.1:8080/api/v1/auth/status
 # {"initialized":false,"setup_token_required":false}
 ```
 
-当前阶段没有前端页面，管理员初始化需要通过 API 完成（完整字段与响应见
+浏览器打开 `http://127.0.0.1:8080/` 会由镜像内嵌的前端根据 `/api/v1/auth/status` 自动进入
+首次初始化（`/setup`）或登录页（`/login`）。也可以用 API 初始化管理员（完整字段与响应见
 [backend/API.md](../backend/API.md)）：
 
 ```bash
@@ -326,14 +352,49 @@ docker compose start dunlin
 （连接测试会报告 `credential_unreadable`）；TOTP 可用恢复码登录后重新绑定。当前版本没有密钥轮换或
 管理 CLI。
 
-## 8. 当前限制与后续前端
+## 8. 前端、静态资源与当前限制
 
-- 镜像当前只提供 API：没有内嵌的 React 前端、登录页或浏览器界面，根路径返回 JSON 404。管理员初始化、
-  登录等操作请按 [backend/API.md](../backend/API.md) 调用接口，或等待后续阶段。
+### 镜像内的前端
+
+- 镜像自带前端，由构建阶段的 Node 24 从当前 `frontend/` 源码构建；运行镜像没有 Node，也不需要
+  任何静态文件卷。`backend/internal/webui` 用 `go:embed` 把产物编译进二进制，并同源提供。
+- 根路径与客户端路由（`/login`、`/setup`、`/hosts/1/terminal` 等）返回 `index.html`；`/assets/*`、
+  `/fonts/*`、`/theme-init.js`、`/mark.svg` 返回真实文件。不存在的资产与目录路径返回 JSON 404，
+  不会回退到页面；未知的 `/api/...` 仍是 JSON `not_found`；`/healthz` 不变。
+- 缓存：`index.html` 不缓存（`no-store`），哈希资产 `/assets/*` 长缓存（`immutable`），字体一天，
+  稳定名文件（`theme-init.js`、`mark.svg`）`no-cache`。API、健康检查与错误响应仍为 `no-store`。
+- 安全头（CSP、nosniff、frame、referrer、permissions-policy、CORP/COOP、HSTS）对所有响应保留；
+  CSP 仍为无内联脚本/样式，未放宽。
+- 不实现子路径部署（`base '/'`），不做响应压缩；需要压缩时在反向代理上开启 gzip/brotli。
+
+### 从源码构建（不使用 Docker）
+
+仓库的 Go 模块在 `backend/`，构建产物需先复制进嵌入目录。根目录 `Makefile` 提供：
+
+```bash
+make frontend    # cd frontend && npm ci && npm run build（需要 Node 24 / npm 11）
+make sync-web    # 把 frontend/dist 复制到 backend/internal/webui/dist（并校验产物齐全）
+make build       # sync-web + CGO_ENABLED=0 go build（输出 ./dunlin，含真实前端；缺 dist 时自动先 make frontend）
+make test        # go test -count=1 ./...（不需要 Node；使用构建时嵌入的产物）
+make vet         # go vet ./...
+make bench       # 热点基准
+make docker      # docker build --platform linux/amd64 -t dunlin:local .
+make compose-check  # 用随机测试密钥校验 docker-compose.yml（不启动）
+```
+
+只运行 `cd backend && go build ./...` 或 `go test ./...` 不需要 Node 或网络；但干净 checkout 中
+`backend/internal/webui/dist/` 只有 `.gitkeep`，这样构建出的二进制在 `/` 与所有前端路径返回一段
+“前端尚未构建，请使用 make build 或 Docker”的说明页（API 正常）。**`make build` 或 Docker 镜像
+一定包含真实前端**。不要提交 `frontend/dist` 或 `backend/internal/webui/dist/` 下的生成文件
+（已被 `.gitignore` 忽略）。
+
+前端开发使用 Vite：`cd frontend && npm run dev`，`/api` 与 `/healthz` 代理到 `127.0.0.1:8080`
+（`VITE_API_TARGET` 可覆盖）；生产由 Go 同源提供，不依赖 Vite。
+
+### 当前限制
+
 - 仅支持 `linux/amd64`；不支持子路径部署。没有内置 TLS、Prometheus 指标、管理 CLI、配置文件读取或
   加密密钥轮换。
 - 镜像不自动生成密钥；所有配置均由环境变量注入。
-- 后续内嵌前端时：[Dockerfile](../Dockerfile) 的构建阶段已标注扩展点——增加 Node 构建阶段，把生成的
-  静态资源复制到后端 `go:embed` 引用的目录，再执行 Go 构建；运行阶段、非 root 用户、`/data` 与
-  HEALTHCHECK 无需改变。届时同步调整 [.dockerignore](../.dockerignore)（当前会忽略 `node_modules`、
-  `dist` 等，若要从构建上下文传入预构建前端产物，需要放行对应路径；更推荐在 Node 构建阶段内部生成）。
+- 前端仍在分阶段交付：终端、SFTP、监控与部分管理页面可能显示占位视图；这不影响本镜像的构建与静态
+  服务范围。

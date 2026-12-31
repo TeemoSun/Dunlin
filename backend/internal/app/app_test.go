@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
@@ -79,9 +80,16 @@ func newTestEnv(t *testing.T, mutate func(*config.Config)) *testEnv {
 
 func newTestEnvAt(t *testing.T, cfg config.Config, clock *fakeClock) *testEnv {
 	t.Helper()
+	return newTestEnvAtWebUI(t, cfg, clock, nil)
+}
+
+// newTestEnvAtWebUI is newTestEnvAt with an injectable front-end bundle.
+// A nil webUI uses the bundle embedded at build time.
+func newTestEnvAtWebUI(t *testing.T, cfg config.Config, clock *fakeClock, webUI fs.FS) *testEnv {
+	t.Helper()
 	logs := &bytes.Buffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	application, err := app.New(context.Background(), app.Options{Config: cfg, Logger: logger, Now: clock.Now})
+	application, err := app.New(context.Background(), app.Options{Config: cfg, Logger: logger, Now: clock.Now, WebUI: webUI})
 	if err != nil {
 		t.Fatalf("app.New: %v", err)
 	}

@@ -13,7 +13,8 @@ SQLite 存储、默认保留 1 年、失败退避、读取 API）；以及每个
 库中仅存 SHA-256、可吊销）与 Agent API（`Authorization: Bearer` 鉴权，含主机 CRUD/凭据、会话管理、终端交互 WebSocket、
 一次性命令、SFTP、监控读取、审计读取）。
 
-> 当前阶段尚未包含：前端静态资源嵌入、Docker/GHCR 流水线。
+> 前端：`internal/webui` 用 `go:embed` 嵌入构建后的 React 单页应用，Go 二进制同源提供界面与 API；
+> 嵌入产物由 `make sync-web`（或 Docker 构建阶段）生成，仓库只跟踪占位。见下文“前端嵌入与静态资源服务”。
 > 接口与 WebSocket 协议清单见 [API.md](./API.md)（终端协议在 5B 节，SFTP 接口在 5C 节，监控读取在 5D 节，Agent API 在 5E 节），未实现项见本文末尾。
 
 ## 目录结构
@@ -43,7 +44,10 @@ backend/
 │   ├── store/                  # users/sessions/mfa_challenges/recovery_codes 数据访问
 │   ├── terminal/               # 服务端终端会话：SSH shell、VT 模拟器、回放、心跳/keepalive、WebSocket 协议
 │   ├── termstore/              # terminal_sessions 数据访问（只存元数据，不存输出/凭据）
-│   └── totp/                   # RFC 6238 TOTP（HMAC-SHA1、6 位、30 秒）
+│   ├── totp/                   # RFC 6238 TOTP（HMAC-SHA1、6 位、30 秒）
+│   └── webui/                  # 前端嵌入与静态服务：go:embed、SPA 回退、缓存头、HTTP 处理器与测试
+│       ├── dist/               # 构建产物放置处（git 只跟踪 .gitkeep；make sync-web 写入）
+│       └── placeholder/        # 未构建前端时的说明页（随二进制嵌入）
 ├── bench/memprobe/             # J14 内存测量工具（启动真实二进制 + 进程内 SSH 目标）
 ├── API.md                      # 当前所有 HTTP 接口
 ├── go.mod / go.sum
@@ -92,6 +96,55 @@ curl -s -c /tmp/dunlin.cookies \
 ```bash
 CGO_ENABLED=0 go build -o ./bin/dunlin ./cmd/dunlin
 ```
+
+### 前端嵌入与静态资源服务
+
+前端是 `frontend/` 下的 React SPA（Vite，`base: '/'`）。Go 模块根是 `backend/`，`go:embed`
+不能引用 `../frontend/dist`，因此构建产物先复制到模块内的 `internal/webui/dist/` 再编译：
+
+- 仓库**只跟踪** `internal/webui/dist/.gitkeep`；`dist/` 内容是生成物，已被 `backend/.gitignore`
+  忽略，避免前端并行开发时提交过期产物。
+- 在仓库根目录运行 `make frontend`（`npm ci && npm run build`）后运行 `make sync-web`（或直接
+  `make build`）：脚本把 `frontend/dist` 复制到嵌入目录，并校验 `index.html`、`assets/`、`fonts/`、
+  `theme-init.js`、`mark.svg` 齐全。
+- 干净 checkout 上直接 `go build ./...` / `go test ./...`（无需 Node、无需网络）会得到一个**占位页**
+  二进制：`/` 与所有 SPA 路由返回一段说明 HTML（提示运行 `make build` 或使用 Docker 镜像），
+  不会伪装成真实界面；`/api/...` 与 `/healthz` 不受影响。`make build` 或 Docker 镜像一定包含由当前
+  `frontend/` 源码真实构建的界面（Docker 的 Node 阶段重新构建并覆盖嵌入目录）。
+- 本地完整构建：`make build` 产出仓库根目录的 `./dunlin`（或 `make build BINARY=...`）。
+- 前端开发用 Vite dev server（`cd frontend && npm run dev`，默认 `5173`），`/api` 与 `/healthz`
+  代理到 `127.0.0.1:8080`；此时不经过 Go 的静态服务。生产/联调时由 Go 同源提供。
+
+路由行为（`internal/webui` + `httpapi`）：
+
+| 请求 | 响应 |
+| --- | --- |
+| `GET/HEAD /`、`/login`、`/setup`、`/hosts/1/terminal`、`/servers` 等前端路径（含尾斜杠） | `index.html`，`200 text/html`，`Cache-Control: no-store` |
+| `GET/HEAD /assets/*`、`/fonts/*`、`/theme-init.js`、`/mark.svg` 等存在的文件 | 对应文件与 Content-Type；见下方缓存 |
+| 不存在的 `/assets/*`、`/fonts/*`、任何带扩展名的路径、目录路径 | JSON `404 not_found`（**不会**回退到 index.html，也不列目录） |
+| `/api/...` 未匹配路径（任意方法） | JSON `404 not_found`，`Cache-Control: no-store` |
+| 已知 API 路径的错误方法 | JSON `404 not_found`（沿用既有约定，不返回 405） |
+| `/healthz` | 不变：`GET` 返回健康 JSON；非 GET 仍是 JSON 404 |
+| 前端路径的非 GET/HEAD 方法 | JSON `405 method_not_allowed`，`Allow: GET, HEAD` |
+
+- 路径穿越：处理器把 URL 路径清理为 `fs.FS` 名称，拒绝 `..` 段、点文件（如 `.gitkeep`）、
+  反斜杠与 NUL；`fs.FS` 只读、无法逃出嵌入目录。
+- 缓存：`index.html` 与 SPA 回退为 `no-store`；`/assets/*` 为
+  `public, max-age=31536000, immutable`（Vite 文件名带内容哈希）；`/fonts/*` 为 `public, max-age=86400`；
+  `theme-init.js`、`mark.svg` 等稳定文件名为 `no-cache`（下次加载重新验证）。这些头的优先级高于
+  中间件全局设置的 `Cache-Control: no-store`，但只作用于静态响应，API 与 404 仍为 `no-store`。
+- 安全头不变：CSP（`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; ...`，
+  无 `unsafe-inline`/`unsafe-eval`）、`nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy`、
+  `Permissions-Policy`、CORP/COOP、HTTPS 下的 HSTS 对所有响应（包括静态与 404）生效。
+  前端 `index.html` 无内联脚本/样式，主题初始化脚本是同源外部文件 `theme-init.js`。
+- 不实现子路径部署（`base '/'`）；不做响应压缩（Vite 产物已较小，交给反向代理/浏览器协商）。
+- HEAD 与条件请求/`Range` 由 `http.FileServer` 的语义处理（嵌入文件实现了 `io.ReadSeeker`），
+  ETag/Last-Modified 取决于 `fs.FS`；目录请求一律 404。
+
+测试：`internal/webui/handler_test.go` 用内存 `fstest.MapFS` 覆盖 index/静态文件/回退/缺失资产/
+目录/点文件/路径穿越/HEAD/缓存头/405；`internal/app/webui_test.go` 通过完整中间件栈覆盖 `/` 与
+深链 HTML、资产类型与缓存、API 404 保持 JSON、未认证 API 401、`/healthz`、405 与占位页构建。
+`app.Options.WebUI` / `httpapi.Options.WebUI` 可注入替代 `fs.FS`，测试与构建不依赖磁盘上的 `frontend/`。
 
 ## 环境变量
 
@@ -710,8 +763,12 @@ SSH 会话与连接。输出每路默认上限 1 MiB（最大 4 MiB），超出�
 - HTTPS 请求（或 `DUNLIN_PUBLIC_URL` 为 https）额外带 `Strict-Transport-Security: max-age=31536000`
 - 每个响应带 `X-Request-ID`
 
-CSP 目前较严格（无内联脚本/样式）。未来嵌入前端时需保证脚本/样式为同源外部文件；xterm.js 等库若在运行时注入
-`<style>` 或内联样式，需要届时重新评估 `style-src`（不要在未评估的情况下直接加 `unsafe-inline`）。
+静态资源例外：`/assets/*`、`/fonts/*`、`theme-init.js`、`mark.svg` 由前端处理器设置自己的缓存头
+（见“前端嵌入与静态资源服务”）；`index.html` 与 API/错误响应仍为 `Cache-Control: no-store`。
+
+CSP 较严格（无内联脚本/样式）。内嵌前端已按此构建：`index.html` 只有同源外部脚本/样式，主题初始化脚本是
+外部文件 `theme-init.js`。后续若引入在运行时注入 `<style>` 或内联样式的库（如 xterm.js 的某些用法），需要
+重新评估 `style-src`（不要在未评估的情况下直接加 `unsafe-inline`）。
 
 ### 反向代理
 
@@ -888,10 +945,13 @@ DUNLIN_SIZE_PROBE=1 go test ./internal/metricstore -run TestSizeProbe -v -timeou
 ```bash
 cd backend
 
-go test ./...            # 全部单元 + HTTP 集成测试
+go test ./...            # 全部单元 + HTTP 集成测试（无需 Node）
 go vet ./...             # 静态检查
-CGO_ENABLED=0 go build ./...   # 纯 Go 构建
+CGO_ENABLED=0 go build ./...   # 纯 Go 构建（干净 checkout 得到占位页二进制）
 ```
+
+前端相关测试（不用 Node）：`go test ./internal/webui ./internal/app -run 'WebUI|Embedded'`。
+要得到含真实前端的二进制，在仓库根目录 `make build`（先 `make frontend`）。
 
 - 集成测试（`internal/app`）通过真实 HTTP + 真实 SQLite 临时库与 `httptest` 服务运行，注入假时钟
   （`app.Options.Now`）与低开销 Argon2 参数，覆盖：初始化/重复初始化、setup token、登录、错误密码、
@@ -1032,7 +1092,8 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
 
 ## 尚未实现 / 已知限制（截至 BT6）
 
-- 前端嵌入与静态资源服务：`/` 目前返回 JSON `404 not_found`；`CSP` 已为新前端预留，但 `style-src` 可能需要复核。
+- 前端嵌入与静态资源服务已实现（`internal/webui`）；前端本身仍在分阶段交付，终端/SFTP/监控等页面可能是
+  占位视图，详见 `frontend/README.md`。CSP 保持严格；后续若引入需要内联样式的库需重新评估，不要直接放宽。
 - 监控：只面向提供 Linux `/proc` 的主机（非 Linux → `unsupported_host`，无数据）；磁盘容量/磁盘 I/O/网络速率/温度是
   聚合后的单一标量（不按挂载点、块设备、网卡、传感器分行存储）；温度只识别常见 hwmon 名称（coretemp/k10temp/zenpower/
   cpu_thermal/soc_thermal/cpu-thermal/acpitz 与 nvme/drivetemp）；采样窗口最小 1s，因此每台主机的每次采集至少占用

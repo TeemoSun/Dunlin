@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -31,6 +32,7 @@ import (
 	"github.com/teemosun/dunlin/backend/internal/store"
 	"github.com/teemosun/dunlin/backend/internal/terminal"
 	"github.com/teemosun/dunlin/backend/internal/termstore"
+	"github.com/teemosun/dunlin/backend/internal/webui"
 )
 
 // Options configures the application.
@@ -39,6 +41,9 @@ type Options struct {
 	Logger *slog.Logger
 	// Now is injectable for tests; time.Now when nil.
 	Now func() time.Time
+	// WebUI overrides the embedded front-end bundle (tests use an in-memory
+	// fs.FS). Nil means the bundle embedded at build time.
+	WebUI fs.FS
 }
 
 // App holds the runtime dependencies of the process.
@@ -258,6 +263,11 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		return nil, fmt.Errorf("app: create command service: %w", err)
 	}
 
+	webUI := opts.WebUI
+	if webUI == nil {
+		webUI = webui.Dist()
+	}
+
 	srv, err := httpapi.New(httpapi.Options{
 		Auth:           authSvc,
 		Audit:          auditSvc,
@@ -272,6 +282,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		TrustedProxies: cfg.TrustedProxies,
 		CookieSecure:   cfg.CookieSecure,
 		Health:         db.PingContext,
+		WebUI:          webUI,
 	})
 	if err != nil {
 		return nil, err
