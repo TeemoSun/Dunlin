@@ -25,7 +25,7 @@ Dunlin 是一个面向个人 / 小型自托管场景的 Web 终端。核心理�
 | 后端：SFTP、监控采集、Agent API / API Key | 已完成（SFTP、监控采集与保留、API Key 管理与 7 项权限、Agent API 含 SFTP / 监控读取端点） |
 | 后端：测试、E2E 与性能基准 | 已完成：空闲 RSS 约 15–18 MiB（达标），每终端会话约 12 MiB（默认 1000 行回滚），基准与复现命令见 [`backend/README.md`](./backend/README.md) 的“性能与内存” |
 | 前端：Tideline 界面 Demo 与设计系统 | 设计稿已完成，见 [`design/demo/`](./design/demo/) 与 [`DESIGN.md`](./DESIGN.md)；正式前端未开始 |
-| 前端：正式 React 实现 | 骨架已完成：应用壳、认证流程（登录 / 初始化 / TOTP）、主题与双语、设计系统组件；Servers / API keys / Audit / Settings / 终端 / Files / Monitor 页面待实现 |
+| 前端：正式 React 实现 | 已实现：应用壳、认证流程（登录 / 初始化 / TOTP）、主题与双语、设计系统、Servers CRUD（含指纹确认与分组）、API keys（一次性密钥 + 7 项权限）、Audit log、Settings（改密 / TOTP 绑定与恢复码 / 活跃会话）；终端工作台进行中；Files / Monitor 待实现 |
 | 前端嵌入与单二进制 | 已完成：`backend/internal/webui` 用 `go:embed` 提供 SPA 与静态资源；`make build` 或 Docker 镜像会自动构建前端并嵌入（干净 checkout 未构建时显示占位页） |
 | Docker 镜像、Compose 与 GHCR 工作流 | 已启用：GitHub Actions 在推送到 `main` 时构建并推送 `ghcr.io/teemosun/dunlin`（镜像内由 Node 阶段构建并内嵌前端） |
 
