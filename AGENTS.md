@@ -71,7 +71,7 @@
 - 已设计页面：终端工作台、Files（含文件详情与传输队列）、Monitor、Servers CRUD、API Keys、Audit log、Settings；认证流程（登录 / 首次初始化 / TOTP 绑定与验证 / 恢复码 / 主机指纹确认与指纹变化）、会话列表与关闭标签确认、SFTP 文件操作与传输队列、空状态与错误状态。设计规范见 `DESIGN.md`。
 - 正式 React 前端尚未开始；新页面须沿用 `DESIGN.md` 的 token 与组件约定，并同步更新该文件。
 - 修改 UI 后做渲染检查：桌面 1440×900 与手机 390×844 至少各看一次，检查亮/暗主题；运行
-  `/home/teemo/.agents/skills/impeccable/scripts/impeccable detect --json design/demo/index.html design/demo/styles.css design/demo/app.js`
+  `~/.agents/skills/impeccable/scripts/impeccable detect --json design/demo/index.html design/demo/styles.css design/demo/app.js`
   目标为 0 条可修复发现；新增/修改的状态要截图确认。
 - 新界面必须沿用既有组件词汇（按钮、输入框、表格、面板、`button-primary` 等）与最低可访问性基线；不要为了视觉牺牲终端显示面积或重新引入 WebGL/xterm 之外的渲染依赖。
 
