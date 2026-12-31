@@ -663,6 +663,21 @@ streaming transports are in `src/api/sftp.ts`; styles are in
   responses are same-origin; the dialog closes on Escape/backdrop and restores
   focus through the shared `Dialog`. No preview content is cached or stored.
 
+### Host colour and icon (D10)
+
+The Servers edit form now exposes the host **Colour** and **Icon** fields the API already accepted
+(previously the form preserved the stored values but could not change them):
+
+- Colour presets use the Tideline palette (`sea-glass` → `--accent`, `tide-blue` → `--chart-memory`,
+  `buoy-yellow` → `--chart-network`, `kelp-green` → `--success`, `signal-red` → `--danger`); the icon
+  presets (`server`, `archive`, `home`, `folder`, `file-text`, `chart`) map to the existing inline icon
+  set. Both are optional and default to no colour / no icon.
+- The chosen colour appears as a dot beside the host name in the Servers table and in the rail; the
+  icon shows beside the name in both places. Unknown stored values are kept untouched and displayed as
+  "Custom colour (kept)" / "Custom icon (kept)" rather than being silently cleared.
+- The API stores colour/icon as short free-form strings (32 / 64 chars); the UI intentionally offers a
+  small fixed set instead of a free-text or arbitrary colour picker.
+
 ## Monitor (`/hosts/:id/monitor`)
 
 The **Host signals** view reads the monitoring read API (API.md 5D). It never
