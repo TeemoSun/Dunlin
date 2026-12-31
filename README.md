@@ -25,7 +25,7 @@ Dunlin 是一个面向个人 / 小型自托管场景的 Web 终端。核心理�
 | 后端：SFTP、监控采集、Agent API | 待开始 |
 | 前端：Tideline 界面 Demo 与设计系统 | 已有首版，见 [`design/demo/`](./design/demo/) 与 [`DESIGN.md`](./DESIGN.md)；认证 / 会话 / SFTP 流程界面在补 |
 | 前端：正式 React 实现 | 待开始（设计系统已就绪） |
-| Docker 镜像 / GHCR 分发 | 待开始 |
+| Docker 镜像、Compose 与 GHCR 工作流 | 已提供（镜像当前只含 API，尚未内嵌前端；GHCR 尚未推送） |
 
 ## 界面 Demo
 
@@ -72,6 +72,7 @@ Demo 的视觉方向是 **Tideline（潮位站 / 现场记录）**。入口与�
 - [后端说明](./backend/README.md) · [后端 API](./backend/API.md)
 - [设计系统](./DESIGN.md)
 - [界面 Demo 说明](./design/demo/README.md)
+- [部署指南](./docs/deployment.md)
 
 ## 仓库结构
 
@@ -79,7 +80,9 @@ Demo 的视觉方向是 **Tideline（潮位站 / 现场记录）**。入口与�
 backend/          Go 后端：认证、主机、SSH 连接层、终端会话（进行中）
 design/demo/      Tideline 静态界面 Demo、字体与预览图
 DESIGN.md         设计系统（token、组件、规范）
-docs/             需求、决策、审查与交付分期
+docs/             需求、决策、审查、交付分期与部署指南
+Dockerfile        镜像构建；docker/ 为入口与健康检查脚本；docker-compose.yml 为部署示例
+.github/workflows/ Docker 镜像构建与 GHCR 推送
 PRODUCT.md        产品上下文
 AGENTS.md         项目开发约定
 README.md         本文件
@@ -95,6 +98,19 @@ go run ./cmd/dunlin
 ```
 
 后端默认监听 `127.0.0.1:8080`，全部配置通过 `DUNLIN_*` 环境变量注入，详见 [`backend/README.md`](./backend/README.md)。协作与提交约定见 [`AGENTS.md`](./AGENTS.md)。
+
+
+## 部署
+
+镜像发布在 `ghcr.io/teemosun/dunlin`（仅 `linux/amd64`），由 GitHub Actions 构建；当前镜像只包含 API 服务，尚未内嵌前端。先按 [部署指南](./docs/deployment.md) 生成并保管 `DUNLIN_ENCRYPTION_KEY`（必填；丢失后已加密的主机凭据与 TOTP secret 无法恢复），然后：
+
+```bash
+export DUNLIN_ENCRYPTION_KEY="$(cat /path/to/dunlin-key)"
+docker compose up -d
+curl -fsS http://127.0.0.1:8080/healthz
+```
+
+Compose 只发布到 `127.0.0.1:8080`；对外访问请用 Nginx / Caddy 等反向代理终止 TLS。镜像标签、GHCR 可见性、反向代理、健康检查与备份/恢复见 [部署指南](./docs/deployment.md)。
 
 ## 许可证
 
