@@ -13,18 +13,33 @@ import type { Host, TerminalSession } from '../api/types';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { IconButton } from '../components/IconButton';
-import { Spinner } from '../components/Spinner';
 import { useI18n } from '../i18n/I18nProvider';
+import { errorCopy } from '../i18n/errors';
 import { navigate } from '../router/router';
 import type { MessageKey } from '../i18n/messages';
-import { cx } from '../lib/cx';
 import { ViewState } from '../pages/ViewState';
 import { CloseTabDialog } from './CloseTabDialog';
 import { elapsedSince } from './format';
 import { ShortcutsPanel } from './ShortcutsPanel';
 import { SessionsDrawer, type SessionAction } from './SessionsDrawer';
 import { TerminalPane, type PaneApi } from './TerminalPane';
+import { TabBar } from './TabBar';
+import { TabMenu, type TabMenuItem, type TabMenuSection } from './TabMenu';
+import {
+  CloseEndedDialog,
+  CloseOthersDialog,
+  GroupDeleteDialog,
+  GroupNameDialog,
+} from './TabDialogs';
+import { TabGroupManager } from './TabGroupManager';
+import {
+  moveTab,
+  moveTabInGroup,
+  otherTabIds,
+  type TabGroup,
+} from './tabModel';
 import type { ConnectionStatus } from './connection';
+import { Skeleton } from '../components/Skeleton';
 
 export interface TerminalWorkspaceProps {
   host: Host;
@@ -45,6 +60,32 @@ interface CreateError {
   code: string;
   message: string;
   status: number;
+}
+
+interface TabMenuState {
+  kind: 'tab' | 'group';
+  /** Session id for a tab menu, group id for a group menu. */
+  targetId: string;
+  anchor: { x: number; y: number };
+}
+
+interface GroupNameState {
+  mode: 'new' | 'rename';
+  editingId?: string;
+  initialValue: string;
+  /** When created from a tab's menu, that tab moves into the new group. */
+  moveTabId?: string;
+}
+
+interface CloseOthersState {
+  ids: string[];
+  busy: boolean;
+  error: string | null;
+}
+
+interface CloseEndedState {
+  busy: boolean;
+  error: string | null;
 }
 
 function isKnownCreateCode(code: string): boolean {
@@ -85,7 +126,9 @@ function matchesHost(session: TerminalSession, host: Host): boolean {
  * server-held; this view lists and attaches to them via REST + WebSocket.
  */
 export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const langRef = useRef(lang);
+  langRef.current = lang;
   const [sessions, setSessions] = useState<TerminalSession[]>([]);
   const [listStatus, setListStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [tabs, setTabs] = useState<TabState[]>([]);
@@ -101,6 +144,23 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
   const [drawerError, setDrawerError] = useState<string | null>(null);
   const [statuses, setStatuses] = useState<Record<string, ConnectionStatus | null>>({});
 
+  // C3: client-side tab order and grouping. Neither is persisted: the API has
+  // no ordering/group fields, so a reload restores server order.
+  const [groups, setGroups] = useState<TabGroup[]>([]);
+  const [groupOf, setGroupOf] = useState<Record<string, string>>({});
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ id: string; position: 'before' | 'after' } | null>(null);
+  const [dropGroup, setDropGroup] = useState<string | null>(null);
+  const [menu, setMenu] = useState<TabMenuState | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [groupNameState, setGroupNameState] = useState<GroupNameState | null>(null);
+  const [groupManagerOpen, setGroupManagerOpen] = useState(false);
+  const [groupDelete, setGroupDelete] = useState<TabGroup | null>(null);
+  const [closeOthers, setCloseOthers] = useState<CloseOthersState | null>(null);
+  const [closeEnded, setCloseEnded] = useState<CloseEndedState | null>(null);
+
   const panesRef = useRef(new Map<string, PaneApi>());
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -114,6 +174,12 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
   hostRef.current = host;
   const hostsRef = useRef(hosts);
   hostsRef.current = hosts;
+  const groupOfRef = useRef(groupOf);
+  groupOfRef.current = groupOf;
+  const statusesRef = useRef(statuses);
+  statusesRef.current = statuses;
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
 
   // Tab titles follow the remote OSC title (C19) but the tab's accessible
   // name stays the session title.
@@ -280,11 +346,171 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
 
   const finishCloseTab = useCallback((sessionId: string) => {
     setTabs((previous) => previous.filter((tab) => tab.sessionId !== sessionId));
+    setGroupOf((previous) => {
+      if (!(sessionId in previous)) return previous;
+      const next = { ...previous };
+      delete next[sessionId];
+      return next;
+    });
     setActiveId((previous) => {
       if (previous !== sessionId) return previous;
       const remaining = tabsRef.current.filter((tab) => tab.sessionId !== sessionId);
       return remaining[remaining.length - 1]?.sessionId ?? null;
     });
+  }, []);
+
+  // ---- C3: tab order and grouping (client-side only) -------------------
+  const reorderTab = useCallback(
+    (sourceId: string, targetId: string, position: 'before' | 'after') => {
+      setTabs((previous) => moveTab(previous, sourceId, targetId, position));
+      // Dropping a tab onto a tab from another group also joins that group.
+      const sourceGroup = groupOfRef.current[sourceId] ?? '';
+      const targetGroup = groupOfRef.current[targetId] ?? '';
+      if (sourceGroup !== targetGroup) {
+        setGroupOf((previous) => {
+          const next = { ...previous };
+          if (targetGroup) next[sourceId] = targetGroup;
+          else delete next[sourceId];
+          return next;
+        });
+      }
+    },
+    [],
+  );
+
+  const moveTabStep = useCallback((sessionId: string, direction: -1 | 1) => {
+    setTabs((previous) => moveTabInGroup(previous, groupOfRef.current, sessionId, direction));
+    // React may move the node; put focus back on the same tab button.
+    window.requestAnimationFrame(() => {
+      document.getElementById(`term-tab-${sessionId}`)?.focus();
+    });
+  }, []);
+
+  const openTabMenu = useCallback(
+    (sessionId: string, anchor: { x: number; y: number }) => {
+      selectTab(sessionId);
+      setMenu({ kind: 'tab', targetId: sessionId, anchor });
+    },
+    [selectTab],
+  );
+
+  const openGroupMenu = useCallback(
+    (groupId: string, anchor: { x: number; y: number }) => {
+      setMenu({ kind: 'group', targetId: groupId, anchor });
+    },
+    [],
+  );
+
+  // Rename from the tab itself (double-click, F2 or the context menu) uses
+  // the same PUT endpoint and validation as the Sessions drawer.
+  const startTabRename = useCallback(
+    (sessionId: string) => {
+      const session = sessionsRef.current.find((item) => item.id === sessionId);
+      if (!session) return;
+      setMenu(null);
+      setRenamingId(sessionId);
+      setRenameDraft(session.title);
+      setRenameError(null);
+    },
+    [],
+  );
+
+  const cancelTabRename = useCallback(() => {
+    setRenamingId(null);
+    setRenameDraft('');
+    setRenameError(null);
+    window.requestAnimationFrame(() => {
+      if (activeIdRef.current) document.getElementById(`term-tab-${activeIdRef.current}`)?.focus();
+    });
+  }, []);
+
+  const commitTabRename = useCallback(async () => {
+    const sessionId = renamingId;
+    if (!sessionId) return;
+    const title = renameDraft.trim();
+    if (title.length < 1 || title.length > 100 || /[\u0000-\u001f\u007f]/.test(title)) {
+      setRenameError(t('terminal.drawer.renameError'));
+      return;
+    }
+    const current = sessionsRef.current.find((item) => item.id === sessionId);
+    if (current && current.title === title) {
+      setRenamingId(null);
+      setRenameDraft('');
+      setRenameError(null);
+      return;
+    }
+    try {
+      const updated = await renameTerminalSession(sessionId, title);
+      if (!mountedRef.current) return;
+      setSessions((previous) =>
+        previous.map((session) => (session.id === sessionId ? updated : session)),
+      );
+      // A user-chosen name wins over the OSC title the shell set before; a
+      // later OSC title change takes over again, as before.
+      setRemoteTitles((previous) => {
+        if (!(sessionId in previous)) return previous;
+        const next = { ...previous };
+        delete next[sessionId];
+        return next;
+      });
+      setRenamingId(null);
+      setRenameDraft('');
+      setRenameError(null);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setRenameError(
+        t('terminal.tab.renameFailed', {
+          message: errorCopy(error, t, langRef.current).title,
+        }),
+      );
+    }
+  }, [renamingId, renameDraft, t]);
+
+  const createGroup = useCallback((name: string, moveTabId?: string) => {
+    const id = `grp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    setGroups((previous) => [...previous, { id, name, collapsed: false }]);
+    if (moveTabId) {
+      setGroupOf((previous) => ({ ...previous, [moveTabId]: id }));
+    }
+    setGroupNameState(null);
+  }, []);
+
+  const renameGroup = useCallback((groupId: string, name: string) => {
+    setGroups((previous) =>
+      previous.map((group) => (group.id === groupId ? { ...group, name } : group)),
+    );
+    setGroupNameState(null);
+  }, []);
+
+  const deleteGroup = useCallback((groupId: string) => {
+    setGroups((previous) => previous.filter((group) => group.id !== groupId));
+    setGroupOf((previous) => {
+      const next: Record<string, string> = {};
+      for (const [sessionId, value] of Object.entries(previous)) {
+        if (value !== groupId) next[sessionId] = value;
+      }
+      return next;
+    });
+    setGroupDelete(null);
+    setMenu(null);
+  }, []);
+
+  const moveTabToGroup = useCallback((sessionId: string, groupId: string) => {
+    setGroupOf((previous) => {
+      const next = { ...previous };
+      if (groupId) next[sessionId] = groupId;
+      else delete next[sessionId];
+      return next;
+    });
+    setMenu(null);
+  }, []);
+
+  const toggleGroup = useCallback((groupId: string) => {
+    setGroups((previous) =>
+      previous.map((group) =>
+        group.id === groupId ? { ...group, collapsed: !group.collapsed } : group,
+      ),
+    );
   }, []);
 
   const requestCloseTab = useCallback(
@@ -313,7 +539,11 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
   );
 
   const closeTab = useCallback(
-    async (sessionId: string, action: 'suspend' | 'end'): Promise<boolean> => {
+    async (
+      sessionId: string,
+      action: 'suspend' | 'end',
+      onError?: (message: string) => void,
+    ): Promise<boolean> => {
       const session = sessionsRef.current.find((item) => item.id === sessionId);
       if (session && session.state === 'ended') {
         finishCloseTab(sessionId);
@@ -341,11 +571,11 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
           );
         } catch (error) {
           if (!mountedRef.current) return false;
-          setCloseError(
-            t('terminal.close.failed', {
-              message: error instanceof Error ? error.message : 'unknown_error',
-            }),
-          );
+          const message = t('terminal.close.failed', {
+            message: error instanceof Error ? error.message : 'unknown_error',
+          });
+          if (onError) onError(message);
+          else setCloseError(message);
           return false;
         }
       }
@@ -460,6 +690,83 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
     }
   }, [refreshSessions]);
 
+  // Close every tab except the current one. The user picks one action for all
+  // of them (Suspend is the default); each session goes through the same
+  // socket/REST path as the single-tab dialog and the run stops on the first
+  // failure instead of pretending the rest closed.
+  const confirmCloseOthers = useCallback(
+    async (action: 'suspend' | 'end') => {
+      const ids = closeOthers?.ids ?? [];
+      if (ids.length === 0) return;
+      setCloseOthers((previous) => (previous ? { ...previous, busy: true, error: null } : previous));
+      let failure: string | null = null;
+      for (const sessionId of ids) {
+        try {
+          const ok = await closeTab(sessionId, action, (message) => {
+            failure = message;
+          });
+          if (!ok) break;
+        } catch (error) {
+          failure = t('terminal.tab.closeOthers.failed', {
+            message: error instanceof Error ? error.message : 'unknown_error',
+          });
+          break;
+        }
+      }
+      if (!mountedRef.current) return;
+      if (failure) {
+        setCloseOthers({ ids, busy: false, error: failure });
+      } else {
+        setCloseOthers(null);
+      }
+    },
+    [closeOthers, closeTab, t],
+  );
+
+  // Close ended tabs: only their scrollback records are deleted (DELETE is
+  // allowed for ended sessions only); no SSH session is touched.
+  const endedTabIds = useMemo(
+    () =>
+      tabs
+        .filter((tab) => {
+          const session = sessionById.get(tab.sessionId);
+          return session?.state === 'ended' || statuses[tab.sessionId]?.kind === 'ended';
+        })
+        .map((tab) => tab.sessionId),
+    [tabs, sessionById, statuses],
+  );
+
+  const confirmCloseEnded = useCallback(async () => {
+    const ended = tabsRef.current.filter((tab) => {
+      const session = sessionsRef.current.find((item) => item.id === tab.sessionId);
+      return session?.state === 'ended' || statusesRef.current[tab.sessionId]?.kind === 'ended';
+    });
+    if (ended.length === 0) {
+      setCloseEnded(null);
+      return;
+    }
+    setCloseEnded({ busy: true, error: null });
+    let failure: string | null = null;
+    for (const tab of ended) {
+      try {
+        await deleteTerminalSession(tab.sessionId);
+        if (!mountedRef.current) return;
+        setSessions((previous) => previous.filter((session) => session.id !== tab.sessionId));
+        finishCloseTab(tab.sessionId);
+      } catch (error) {
+        failure = error instanceof Error ? error.message : 'unknown_error';
+        break;
+      }
+    }
+    if (!mountedRef.current) return;
+    if (failure) {
+      setCloseEnded({ busy: false, error: failure });
+    } else {
+      setCloseEnded(null);
+    }
+  }, [finishCloseTab]);
+
+
   const onStatus = useCallback((sessionId: string, status: ConnectionStatus | null) => {
     setStatuses((previous) => ({ ...previous, [sessionId]: status }));
   }, []);
@@ -520,6 +827,20 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
       if (inField) return;
+      // Alt+Shift+Left/Right moves the active tab within its group — the
+      // keyboard alternative to dragging.
+      if (
+        event.altKey &&
+        event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+      ) {
+        event.preventDefault();
+        const current = activeIdRef.current;
+        if (current) moveTabStep(current, event.key === 'ArrowLeft' ? -1 : 1);
+        return;
+      }
       if (
         event.altKey &&
         !event.ctrlKey &&
@@ -557,7 +878,7 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [createSession, cycleTab, requestCloseTab]);
+  }, [createSession, cycleTab, moveTabStep, requestCloseTab]);
 
   const createErrorMessage = useMemo(() => {
     if (!createError) return null;
@@ -592,64 +913,265 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
   const hasLiveSessions = hostSessions.some((session) => session.state !== 'ended');
   const showEmpty = tabs.length === 0 && !creating && listStatus !== 'loading';
 
+  const unreadMap = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    for (const tab of tabs) map[tab.sessionId] = tab.unread;
+    return map;
+  }, [tabs]);
+
+  const menuSections = useMemo((): TabMenuSection[] => {
+    if (!menu) return [];
+    if (menu.kind === 'group') {
+      const group = groups.find((item) => item.id === menu.targetId);
+      if (!group) return [];
+      return [
+        {
+          id: 'group',
+          items: [
+            {
+              id: 'rename-group',
+              label: t('terminal.tab.group.rename'),
+              icon: 'edit',
+              onSelect: () => {
+                setMenu(null);
+                setGroupNameState({
+                  mode: 'rename',
+                  editingId: group.id,
+                  initialValue: group.name,
+                });
+              },
+            },
+            {
+              id: 'delete-group',
+              label: t('terminal.tab.group.delete'),
+              icon: 'trash',
+              danger: true,
+              onSelect: () => {
+                setMenu(null);
+                setGroupDelete(group);
+              },
+            },
+          ],
+        },
+        {
+          id: 'new-group',
+          items: [
+            {
+              id: 'new-group',
+              label: t('terminal.tab.group.new'),
+              icon: 'folder-plus',
+              onSelect: () => {
+                setMenu(null);
+                setGroupNameState({ mode: 'new', initialValue: '' });
+              },
+            },
+          ],
+        },
+      ];
+    }
+    const tabIndex = tabs.findIndex((tab) => tab.sessionId === menu.targetId);
+    const session = sessionById.get(menu.targetId);
+    if (tabIndex < 0 || !session) return [];
+    const currentGroup = groupOf[menu.targetId] ?? '';
+    const others = otherTabIds(tabs, menu.targetId);
+    const groupItems: TabMenuItem[] = [
+      {
+        id: 'group-none',
+        label: t('terminal.tab.moveDefault'),
+        current: currentGroup === '',
+        onSelect: () => {
+          moveTabToGroup(menu.targetId, '');
+        },
+      },
+      ...groups.map((group) => ({
+        id: `group-${group.id}`,
+        label: group.name,
+        current: currentGroup === group.id,
+        onSelect: () => {
+          moveTabToGroup(menu.targetId, group.id);
+        },
+      })),
+      {
+        id: 'group-new',
+        label: t('terminal.tab.group.new'),
+        icon: 'folder-plus',
+        onSelect: () => {
+          const target = menu.targetId;
+          setMenu(null);
+          setGroupNameState({ mode: 'new', initialValue: '', moveTabId: target });
+        },
+      },
+    ];
+    return [
+      {
+        id: 'tab',
+        items: [
+          {
+            id: 'rename',
+            label: t('terminal.tab.rename'),
+            icon: 'edit',
+            onSelect: () => {
+              startTabRename(menu.targetId);
+            },
+          },
+          {
+            id: 'move-left',
+            label: t('terminal.tab.moveLeft'),
+            icon: 'arrow-left',
+            disabled: tabIndex === 0,
+            onSelect: () => {
+              setMenu(null);
+              moveTabStep(menu.targetId, -1);
+            },
+          },
+          {
+            id: 'move-right',
+            label: t('terminal.tab.moveRight'),
+            icon: 'chevron-right',
+            disabled: tabIndex === tabs.length - 1,
+            onSelect: () => {
+              setMenu(null);
+              moveTabStep(menu.targetId, 1);
+            },
+          },
+          {
+            id: 'move-start',
+            label: t('terminal.tab.moveStart'),
+            icon: 'arrow-up',
+            disabled: tabIndex === 0,
+            onSelect: () => {
+              setMenu(null);
+              setTabs((previous) => moveTab(previous, menu.targetId, previous[0]?.sessionId ?? '', 'before'));
+            },
+          },
+          {
+            id: 'move-end',
+            label: t('terminal.tab.moveEnd'),
+            icon: 'arrow-down',
+            disabled: tabIndex === tabs.length - 1,
+            onSelect: () => {
+              setMenu(null);
+              setTabs((previous) => {
+                const last = previous[previous.length - 1];
+                return last
+                  ? moveTab(previous, menu.targetId, last.sessionId, 'after')
+                  : previous;
+              });
+            },
+          },
+        ],
+      },
+      { id: 'groups', label: t('terminal.tab.moveGroup'), items: groupItems },
+      {
+        id: 'close',
+        items: [
+          {
+            id: 'close-others',
+            label: t('terminal.tab.closeOthers'),
+            icon: 'sessions',
+            disabled: others.length === 0,
+            onSelect: () => {
+              const ids = otherTabIds(tabsRef.current, menu.targetId);
+              setMenu(null);
+              setCloseOthers({ ids, busy: false, error: null });
+            },
+          },
+          {
+            id: 'close-ended',
+            label: t('terminal.tab.closeEnded'),
+            icon: 'archive',
+            disabled: endedTabIds.length === 0,
+            onSelect: () => {
+              setMenu(null);
+              setCloseEnded({ busy: false, error: null });
+            },
+          },
+          {
+            id: 'close',
+            label: t('terminal.tab.close', { title: remoteTitles[session.id] || session.title }),
+            icon: 'x',
+            danger: true,
+            onSelect: () => {
+              setMenu(null);
+              requestCloseTab(menu.targetId);
+            },
+          },
+        ],
+      },
+    ];
+  }, [
+    menu,
+    groups,
+    tabs,
+    sessionById,
+    groupOf,
+    remoteTitles,
+    endedTabIds.length,
+    t,
+    startTabRename,
+    moveTabToGroup,
+    moveTabStep,
+    requestCloseTab,
+  ]);
+
   return (
     <div className="term-workspace">
       <div className="term-tabs">
         <div className="term-tab-list" role="tablist" aria-label={t('terminal.tabs.label')}>
-          {tabSessions.map((session) => {
-            const tab = tabs.find((item) => item.sessionId === session.id);
-            const isActive = session.id === activeId;
-            const status = statuses[session.id] ?? null;
-            const unread = tab?.unread ?? false;
-            const connecting = status?.kind === 'connecting' || status?.kind === 'reconnecting';
-            const suspended = session.state === 'suspended' || status?.kind === 'suspended';
-            const ended = session.state === 'ended' || status?.kind === 'ended';
-            const displayTitle = remoteTitles[session.id] || session.title;
-            return (
-              <div
-                key={session.id}
-                className={cx('term-tab', isActive && 'is-active', ended && 'is-ended')}
-                role="presentation"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  id={`term-tab-${session.id}`}
-                  aria-controls={`term-panel-${session.id}`}
-                  aria-selected={isActive}
-                  className="term-tab-button"
-                  tabIndex={isActive ? 0 : -1}
-                  title={
-                    connecting
-                      ? t('terminal.tab.connecting')
-                      : t(`terminal.state.${ended ? 'ended' : suspended ? 'suspended' : 'running'}`)
-                  }
-                  onClick={() => selectTab(session.id)}
-                >
-                  <span className="term-tab-mark" aria-hidden="true">
-                    {suspended ? (
-                      <span className="term-tab-suspended" />
-                    ) : (
-                      <span className={cx('status-dot', !ended && 'is-online')} />
-                    )}
-                  </span>
-                  <span className="term-tab-title">{displayTitle}</span>
-                  {unread ? (
-                    <span className="term-tab-unread" aria-label={t('terminal.tab.unread')} />
-                  ) : null}
-                </button>
-                <button
-                  type="button"
-                  className="term-tab-close"
-                  aria-label={t('terminal.tab.close', { title: displayTitle })}
-                  title={t('terminal.tab.close', { title: displayTitle })}
-                  onClick={() => requestCloseTab(session.id)}
-                >
-                  <Icon name="x" />
-                </button>
-              </div>
-            );
-          })}
+          {tabSessions.length > 0 ? (
+            <TabBar
+              sessions={tabSessions}
+              activeId={activeId}
+              statuses={statuses}
+              remoteTitles={remoteTitles}
+              unread={unreadMap}
+              groups={groups}
+              groupOf={groupOf}
+              dragId={dragId}
+              dropTarget={dropTarget}
+              dropGroup={dropGroup}
+              renamingId={renamingId}
+              renameDraft={renameDraft}
+              renameError={renameError}
+              onSelect={selectTab}
+              onClose={requestCloseTab}
+              onRenameStart={startTabRename}
+              onRenameChange={(value) => {
+                setRenameDraft(value);
+                setRenameError(null);
+              }}
+              onRenameCommit={() => void commitTabRename()}
+              onRenameCancel={cancelTabRename}
+              onMenu={openTabMenu}
+              onGroupMenu={openGroupMenu}
+              onToggleGroup={toggleGroup}
+              onGroupDropTarget={(groupId) => setDropGroup(groupId)}
+              onMoveGroup={moveTabToGroup}
+              onDragStart={(sessionId) => {
+                setDragId(sessionId);
+                setDropTarget(null);
+                setMenu(null);
+              }}
+              onDragOverTab={(sessionId, position) => {
+                if (sessionId !== dragId) setDropTarget({ id: sessionId, position });
+              }}
+              onDragEnd={() => {
+                setDragId(null);
+                setDropTarget(null);
+                setDropGroup(null);
+              }}
+              onDropTab={(targetId) => {
+                if (dragId && dropTarget && dragId !== targetId) {
+                  reorderTab(dragId, targetId, dropTarget.position);
+                } else if (dragId && dropGroup && dragId !== targetId) {
+                  reorderTab(dragId, targetId, 'before');
+                }
+                setDragId(null);
+                setDropTarget(null);
+                setDropGroup(null);
+              }}
+            />
+          ) : null}
         </div>
         <div className="term-tab-tools">
           <IconButton
@@ -665,6 +1187,14 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
             className="term-help"
             onClick={() => setShortcutsOpen(true)}
           />
+          {groups.length > 0 ? (
+            <IconButton
+              icon="folder"
+              label={t('terminal.tab.group.manageAction')}
+              className="term-groups"
+              onClick={() => setGroupManagerOpen(true)}
+            />
+          ) : null}
           <Button
             className="term-sessions-button"
             icon="sessions"
@@ -708,10 +1238,13 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
 
       <div className="terminal-frame">
         {listStatus === 'loading' && tabs.length === 0 ? (
-          <div className="term-loading" role="status">
-            <Spinner size={18} />
-            <span>{t('terminal.loading')}</span>
-          </div>
+          <Skeleton
+            tone="term"
+            label={t('terminal.loading')}
+            rows={7}
+            columns={1}
+            className="term-skeleton"
+          />
         ) : null}
 
         {listStatus === 'error' && tabs.length === 0 ? (
@@ -811,6 +1344,97 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
       />
 
       <ShortcutsPanel open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      {menu ? (
+        <TabMenu
+          label={
+            menu.kind === 'group'
+              ? t('terminal.tab.menu')
+              : t('terminal.tab.menuLabel', {
+                  title:
+                    remoteTitles[menu.targetId] ||
+                    sessionById.get(menu.targetId)?.title ||
+                    '',
+                })
+          }
+          sections={menuSections}
+          anchor={menu.anchor}
+          onClose={() => setMenu(null)}
+        />
+      ) : null}
+
+      {groupNameState ? (
+        <GroupNameDialog
+          mode={groupNameState.mode}
+          initialValue={groupNameState.initialValue}
+          groups={groups}
+          editingId={groupNameState.editingId}
+          onCancel={() => setGroupNameState(null)}
+          onSubmit={(name) =>
+            groupNameState.mode === 'new'
+              ? createGroup(name, groupNameState.moveTabId)
+              : renameGroup(groupNameState.editingId ?? '', name)
+          }
+        />
+      ) : null}
+
+      {groupManagerOpen ? (
+        <TabGroupManager
+          groups={groups}
+          counts={Object.fromEntries(
+            groups.map((group) => [
+              group.id,
+              tabs.filter((tab) => groupOf[tab.sessionId] === group.id).length,
+            ]),
+          )}
+          onClose={() => setGroupManagerOpen(false)}
+          onCreate={() => {
+            setGroupManagerOpen(false);
+            setGroupNameState({ mode: 'new', initialValue: '' });
+          }}
+          onRename={(group) => {
+            setGroupManagerOpen(false);
+            setGroupNameState({ mode: 'rename', editingId: group.id, initialValue: group.name });
+          }}
+          onDelete={(group) => {
+            setGroupManagerOpen(false);
+            setGroupDelete(group);
+          }}
+        />
+      ) : null}
+
+      {groupDelete ? (
+        <GroupDeleteDialog
+          group={groupDelete}
+          count={tabs.filter((tab) => groupOf[tab.sessionId] === groupDelete.id).length}
+          onCancel={() => setGroupDelete(null)}
+          onConfirm={() => deleteGroup(groupDelete.id)}
+        />
+      ) : null}
+
+      {closeOthers ? (
+        <CloseOthersDialog
+          count={closeOthers.ids.length}
+          busy={closeOthers.busy}
+          error={closeOthers.error}
+          onCancel={() => {
+            if (!closeOthers.busy) setCloseOthers(null);
+          }}
+          onConfirm={(action) => void confirmCloseOthers(action)}
+        />
+      ) : null}
+
+      {closeEnded ? (
+        <CloseEndedDialog
+          count={endedTabIds.length}
+          busy={closeEnded.busy}
+          error={closeEnded.error}
+          onCancel={() => {
+            if (!closeEnded.busy) setCloseEnded(null);
+          }}
+          onConfirm={() => void confirmCloseEnded()}
+        />
+      ) : null}
     </div>
   );
 }

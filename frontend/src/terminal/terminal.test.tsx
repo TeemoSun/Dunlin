@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { jsonResponse, makeGroup, makeHost, makeTerminalSession, mockApi, requests, type FetchCall } from '../test/fixtures';
+import { emptyResponse, jsonResponse, makeGroup, makeHost, makeTerminalSession, mockApi, requests, type FetchCall } from '../test/fixtures';
 import { renderApp } from '../test/renderApp';
 
 // ---------------------------------------------------------------------------
@@ -29,6 +29,30 @@ const xterm = vi.hoisted(() => {
     focused = 0;
     selection: string | null = null;
     pasted: string[] = [];
+    selected: Array<{ column: number; row: number; length: number }> = [];
+    selectAllCalls = 0;
+    buffer = {
+      active: {
+        viewportY: 0,
+        baseY: 0,
+        length: 40,
+        cursorY: 0,
+        getLine: (y: number) => {
+          const lines = [
+            'teemo@atlas:~$ ls -la /srv',
+            'total 48 drwxr-xr-x 4 root root',
+            '   drwxr-xr-x   2 root root  4096 Jan  1 09:00 backups',
+          ];
+          const text = lines[y];
+          if (text === undefined) return undefined;
+          return {
+            isWrapped: false,
+            length: text.length,
+            translateToString: (trim?: boolean) => (trim ? text.replace(/\s+$/, '') : text),
+          };
+        },
+      },
+    };
     addons: unknown[] = [];
     element: HTMLElement | null = null;
 
@@ -99,6 +123,18 @@ const xterm = vi.hoisted(() => {
 
     clearSelection(): void {
       this.selection = null;
+    }
+
+    select(column: number, row: number, length: number): void {
+      this.selected.push({ column, row, length });
+      const line = this.buffer.active.getLine(row);
+      const text = line ? line.translateToString(true) : '';
+      this.selection = text.slice(column, column + length);
+    }
+
+    selectAll(): void {
+      this.selectAllCalls += 1;
+      this.selection = 'all visible text';
     }
 
     paste(data: string): void {
@@ -1212,4 +1248,434 @@ describe('terminal shortcuts and the help panel', () => {
     expect(sockets()).toHaveLength(2);
     expect(user).toBeTruthy();
   }, 10000);
+});
+
+// ---------------------------------------------------------------------------
+// C3: tab context menu, rename, drag reorder, groups, close semantics
+// C27: pinch zoom and long-press selection actions
+// ---------------------------------------------------------------------------
+
+async function twoTabs() {
+  const a = makeTerminalSession({ id: 'sess-a', title: 'main' });
+  const b = makeTerminalSession({ id: 'sess-b', title: 'logs', created_at: '2026-03-01T11:00:00Z' });
+  const mock = routes([a, b]);
+  const { user } = renderApp('/hosts/1');
+  await waitFor(() => expect(sockets()).toHaveLength(2));
+  for (const socket of sockets()) {
+    act(() => {
+      socket.open();
+      socket.hello(socket.url.includes('sess-a') ? 'sess-a' : 'sess-b');
+    });
+  }
+  await waitFor(() => expect(terminals()).toHaveLength(2));
+  return { user, ...mock };
+}
+
+describe('terminal tab context menu (C3)', () => {
+  it('opens from the keyboard, closes on Escape and outside click, and renames through PUT', async () => {
+    const a = makeTerminalSession({ id: 'sess-a', title: 'main' });
+    const b = makeTerminalSession({ id: 'sess-b', title: 'logs' });
+    const renamed = makeTerminalSession({ id: 'sess-a', title: 'build logs' });
+    const { calls } = routes([a, b], {
+      'PUT /api/v1/terminal/sessions/sess-a': () => jsonResponse(200, renamed),
+    });
+    const { user } = renderApp('/hosts/1');
+    await waitFor(() => expect(sockets()).toHaveLength(2));
+    const tabA = screen.getAllByRole('tab')[0]!;
+    // Shift+F10 opens the menu for this tab.
+    fireEvent.keyDown(tabA, { key: 'F10', shiftKey: true });
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByRole('menuitem', { name: 'Rename…' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Close other tabs' })).toBeInTheDocument();
+    // Escape closes it without changing the tab.
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    expect(screen.getByRole('tab', { name: /main/ })).toBeInTheDocument();
+
+    // Context menu key path and rename entry.
+    fireEvent.keyDown(tabA, { key: 'ContextMenu' });
+    const menu2 = await screen.findByRole('menu');
+    await user.click(within(menu2).getByRole('menuitem', { name: 'Rename…' }));
+    const input = await screen.findByLabelText('Tab name');
+    expect(input).toHaveValue('main');
+    await user.clear(input);
+    await user.type(input, 'build logs');
+    await user.click(screen.getByRole('button', { name: 'Save name' }));
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: /build logs/ })).toBeInTheDocument(),
+    );
+    const put = calls.filter(
+      (call) => call.method === 'PUT' && call.url === '/api/v1/terminal/sessions/sess-a',
+    );
+    expect(put).toHaveLength(1);
+    expect(JSON.parse(put[0]!.body ?? '{}')).toEqual({ title: 'build logs' });
+
+    // Outside click closes the menu.
+    fireEvent.keyDown(screen.getAllByRole('tab')[1]!, { key: 'ContextMenu' });
+    await screen.findByRole('menu');
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+  });
+
+  it('shows the server error inline when a rename is rejected and keeps the editor open', async () => {
+    const a = makeTerminalSession({ id: 'sess-a', title: 'main' });
+    routes([a], {
+      'PUT /api/v1/terminal/sessions/sess-a': () =>
+        jsonResponse(400, {
+          error: { code: 'validation_error', message: 'title is too long' },
+        }),
+    });
+    const { user } = renderApp('/hosts/1');
+    await waitFor(() => expect(sockets()).toHaveLength(1));
+    const tab = screen.getByRole('tab', { name: /main/ });
+    fireEvent.doubleClick(tab);
+    const input = await screen.findByLabelText('Tab name');
+    await user.clear(input);
+    await user.type(input, 'this name will fail');
+    await user.click(screen.getByRole('button', { name: 'Save name' }));
+    expect(await screen.findByText(/Could not rename: Check the form/)).toBeInTheDocument();
+    // The editor stays open with the typed draft.
+    expect(screen.getByLabelText('Tab name')).toHaveValue('this name will fail');
+  });
+
+  it('rejects an empty name locally without sending a request', async () => {
+    const a = makeTerminalSession({ id: 'sess-a', title: 'main' });
+    const { calls } = routes([a]);
+    renderApp('/hosts/1');
+    await waitFor(() => expect(sockets()).toHaveLength(1));
+    fireEvent.doubleClick(screen.getByRole('tab', { name: /main/ }));
+    const input = await screen.findByLabelText('Tab name');
+    fireEvent.change(input, { target: { value: '   ' } });
+    fireEvent.submit(input.closest('form')!);
+    expect(
+      await screen.findByText('Use 1–100 characters. Control characters are not allowed.'),
+    ).toBeInTheDocument();
+    expect(calls.some((call) => call.method === 'PUT')).toBe(false);
+  });
+
+  it('reorders tabs by drag with a drop indicator and by Alt+Shift+Arrow', async () => {
+    await twoTabs();
+    const before = screen.getAllByRole('tab').map((tab) => tab.textContent);
+    expect(before).toEqual(['main', 'logs']);
+
+    // Drag "logs" before "main": the drop line paints on the target tab.
+    const source = screen.getByRole('tab', { name: /logs/ }).parentElement!;
+    const target = screen.getByRole('tab', { name: /main/ }).parentElement!;
+    const dataTransfer = {
+      data: {} as Record<string, string>,
+      effectAllowed: '',
+      dropEffect: '',
+      setData(type: string, value: string) {
+        dataTransfer.data[type] = value;
+      },
+      getData(type: string) {
+        return dataTransfer.data[type] ?? '';
+      },
+    };
+    fireEvent.dragStart(source, { dataTransfer });
+    await waitFor(() => expect(source.className).toContain('is-dragging'));
+    // jsdom has zero-size rects, so the drop side is "after"; assigning a real
+    // rect exercises the clientX < midpoint half.
+    target.getBoundingClientRect = () =>
+      ({ left: 100, top: 0, width: 100, height: 35, right: 200, bottom: 35, x: 100, y: 0, toJSON: () => ({}) }) as DOMRect;
+    const over = new Event('dragover', { bubbles: true, cancelable: true });
+    Object.assign(over, { clientX: 120, dataTransfer });
+    target.dispatchEvent(over);
+    await waitFor(() => expect(target.className).toContain('is-drop-before'));
+    expect(source.className).toContain('is-dragging');
+    fireEvent.drop(target, { dataTransfer });
+    await waitFor(() =>
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['logs', 'main']),
+    );
+    // A drag must not switch the active tab.
+    expect(screen.getByRole('tab', { name: /main/ })).toHaveAttribute('aria-selected', 'true');
+
+    // Keyboard alternative: Alt+Shift+Left moves the focused tab left.
+    screen.getByRole('tab', { name: /main/ }).focus();
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true, shiftKey: true });
+    await waitFor(() =>
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['main', 'logs']),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('tab', { name: /main/ })),
+    );
+  });
+
+  it('creates a group, moves tabs in and out, collapses it, and deletes it', async () => {
+    const { user } = await twoTabs();
+    // Create a group from the tab menu, moving "logs" into it.
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /logs/ }));
+    const menu = await screen.findByRole('menu');
+    await user.click(within(menu).getByRole('menuitem', { name: 'New group…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New tab group' });
+    const nameInput = within(dialog).getByLabelText('Group name');
+    await user.type(nameInput, 'Ops');
+    await user.click(within(dialog).getByRole('button', { name: 'Create group' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    // Group header with a collapse toggle and a count; the tab is inside it.
+    const toggle = await screen.findByRole('button', { name: 'Collapse group Ops' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    await user.click(toggle);
+    expect(await screen.findByRole('button', { name: 'Expand group Ops' })).toBeInTheDocument();
+    // Collapsed: only the ungrouped tab remains visible.
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['main']);
+    await user.click(screen.getByRole('button', { name: 'Expand group Ops' }));
+    expect(await screen.findByRole('tab', { name: /logs/ })).toBeInTheDocument();
+
+    // Move "main" into Ops through the menu.
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /main/ }));
+    const moveMenu = await screen.findByRole('menu');
+    await user.click(within(moveMenu).getByRole('menuitem', { name: 'Ops' }));
+    await waitFor(() =>
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['main', 'logs']),
+    );
+    // Move it back to No group.
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /main/ }));
+    const moveMenu2 = await screen.findByRole('menu');
+    await user.click(within(moveMenu2).getByRole('menuitem', { name: 'No group' }));
+
+    // Delete the group: tabs fall back to ungrouped, no group header remains.
+    await user.click(screen.getByRole('button', { name: 'Actions for Ops' }));
+    const groupMenu = await screen.findByRole('menu');
+    await user.click(within(groupMenu).getByRole('menuitem', { name: 'Delete group' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Delete the Ops group?' });
+    await user.click(within(confirm).getByRole('button', { name: 'Delete group' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /group Ops/ })).not.toBeInTheDocument(),
+    );
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+  });
+
+  it('renames a group from its header menu without touching sessions', async () => {
+    const { user } = await twoTabs();
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /logs/ }));
+    await user.click(
+      within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'New group…' }),
+    );
+    let dialog = await screen.findByRole('dialog', { name: 'New tab group' });
+    await user.type(within(dialog).getByLabelText('Group name'), 'Ops');
+    await user.click(within(dialog).getByRole('button', { name: 'Create group' }));
+    await screen.findByRole('button', { name: 'Collapse group Ops' });
+
+    // The group header's own menu (not the tab menu) renames the group.
+    await user.click(screen.getByRole('button', { name: 'Actions for Ops' }));
+    const menu = await screen.findByRole('menu');
+    await user.click(within(menu).getByRole('menuitem', { name: 'Rename group…' }));
+    dialog = await screen.findByRole('dialog', { name: 'Rename group…' });
+    const input = within(dialog).getByLabelText('Group name');
+    await user.clear(input);
+    await user.type(input, 'Work');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('button', { name: 'Collapse group Work' })).toBeInTheDocument();
+  });
+
+  it('closes other tabs only after the user picks Suspend all or End all', async () => {
+    const a = makeTerminalSession({ id: 'sess-a', title: 'main' });
+    const b = makeTerminalSession({ id: 'sess-b', title: 'logs' });
+    const endedB = makeTerminalSession({ id: 'sess-b', title: 'logs', state: 'ended' });
+    const { calls } = routes([a, b], {
+      'POST /api/v1/terminal/sessions/sess-b/end': () => jsonResponse(200, endedB),
+    });
+    const { user } = renderApp('/hosts/1');
+    await waitFor(() => expect(sockets()).toHaveLength(2));
+    for (const socket of sockets()) {
+      act(() => {
+        socket.open();
+        socket.hello(socket.url.includes('sess-a') ? 'sess-a' : 'sess-b');
+      });
+    }
+    await waitFor(() => expect(terminals()).toHaveLength(2));
+
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /main/ }));
+    await user.click(
+      within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Close other tabs' }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Close the other tabs?' });
+    expect(within(dialog).getByRole('radio', { name: /Suspend all sessions/ })).toBeChecked();
+    expect(within(dialog).getByRole('radio', { name: /End all SSH sessions/ })).not.toBeChecked();
+    // Cancel leaves both tabs and sends nothing.
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    expect(calls.some((call) => call.method === 'POST' && call.url.includes('/sess-b'))).toBe(false);
+
+    // Confirm with End all: the other session ends over the socket handshake and
+    // the run falls back to REST only if it is not acknowledged.
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /main/ }));
+    await user.click(
+      within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Close other tabs' }),
+    );
+    const dialog2 = await screen.findByRole('dialog', { name: 'Close the other tabs?' });
+    await user.click(within(dialog2).getByRole('radio', { name: /End all SSH sessions/ }));
+    await user.click(within(dialog2).getByRole('button', { name: 'Close tabs' }));
+    // The socket receives the close frame for sess-b.
+    await waitFor(() =>
+      expect(
+        sockets()
+          .flatMap((socket) => socket.sent)
+          .map((item) => (typeof item === 'string' ? JSON.parse(item) : item)),
+      ).toContainEqual({ type: 'close', action: 'end' }),
+    );
+    const socketB = sockets().find((socket) => socket.url.includes('sess-b'))!;
+    act(() => socketB.serverClose(4003, 'ended'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['main']),
+    );
+    // The active tab stays.
+    expect(screen.getByRole('tab', { name: /main/ })).toBeInTheDocument();
+  }, 15000);
+
+  it('closes only ended tabs through DELETE after confirmation', async () => {
+    const a = makeTerminalSession({ id: 'sess-a', title: 'main' });
+    const b = makeTerminalSession({ id: 'sess-b', title: 'old' });
+    const { calls } = routes([b, a], {
+      'DELETE /api/v1/terminal/sessions/sess-b': () => emptyResponse(204),
+    });
+    const { user } = renderApp('/hosts/1');
+    await waitFor(() => expect(sockets()).toHaveLength(2));
+    for (const socket of sockets()) {
+      act(() => {
+        socket.open();
+        socket.hello(socket.url.includes('sess-a') ? 'sess-a' : 'sess-b');
+      });
+    }
+    await waitFor(() => expect(terminals()).toHaveLength(2));
+    // The server ends sess-b over the socket; its tab stays with an ended banner.
+    const socketB = sockets().find((socket) => socket.url.includes('sess-b'))!;
+    act(() => socketB.serverClose(4003, 'ended'));
+    await waitFor(() => expect(screen.getByRole('tab', { name: /old/ })).toBeInTheDocument());
+
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /main/ }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByRole('menuitem', { name: 'Close ended tabs' })).not.toBeDisabled();
+    await user.click(within(menu).getByRole('menuitem', { name: 'Close ended tabs' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Close the ended tabs?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Close ended tabs' }));
+    await waitFor(() =>
+      expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['main']),
+    );
+    // The running tab was not deleted.
+    expect(
+      calls.some((call) => call.method === 'DELETE' && call.url.includes('sess-a')),
+    ).toBe(false);
+  });
+});
+
+describe('terminal touch gestures (C27)', () => {
+  it('pinches to change the terminal font size and shows the size briefly', async () => {
+    const a = makeTerminalSession({ id: 'sess-a', title: 'main' });
+    routes([a]);
+    renderApp('/hosts/1');
+    await waitFor(() => expect(sockets()).toHaveLength(1));
+    const term = terminals()[0]!;
+    const stage = document.querySelector('.term-xterm') as HTMLElement;
+    expect(stage).not.toBeNull();
+    const start = term.options.fontSize as number;
+
+    const down = (pointerId: number, clientX: number) => {
+      const event = new Event('pointerdown', { bubbles: true, cancelable: true });
+      Object.assign(event, { pointerId, pointerType: 'touch', clientX, clientY: 0 });
+      stage.dispatchEvent(event);
+    };
+    const move = (pointerId: number, clientX: number) => {
+      const event = new Event('pointermove', { bubbles: true, cancelable: true });
+      Object.assign(event, { pointerId, pointerType: 'touch', clientX, clientY: 0 });
+      stage.dispatchEvent(event);
+    };
+    act(() => {
+      down(1, 100);
+      down(2, 200);
+      move(1, 50);
+      move(2, 250);
+    });
+    await waitFor(() =>
+      expect(term.options.fontSize as number).toBeGreaterThan(start),
+    );
+    const zoomed = term.options.fontSize as number;
+    expect(zoomed).toBeLessThanOrEqual(20);
+    expect(await screen.findByText(`Terminal font size: ${zoomed}px`)).toBeInTheDocument();
+
+    // A mouse pointer never changes the size.
+    const mouse = new Event('pointerdown', { bubbles: true, cancelable: true });
+    Object.assign(mouse, { pointerId: 9, pointerType: 'mouse', clientX: 10, clientY: 0 });
+    stage.dispatchEvent(mouse);
+    act(() => {
+      const up = new Event('pointerup', { bubbles: true });
+      Object.assign(up, { pointerId: 1, pointerType: 'touch' });
+      stage.dispatchEvent(up);
+      const up2 = new Event('pointerup', { bubbles: true });
+      Object.assign(up2, { pointerId: 2, pointerType: 'touch' });
+      stage.dispatchEvent(up2);
+    });
+    expect(term.options.fontSize as number).toBe(zoomed);
+  });
+
+  it('long-presses to select the word under the finger and offers copy / select all / paste / cancel', async () => {
+    const a = makeTerminalSession({ id: 'sess-a', title: 'main' });
+    routes([a]);
+    renderApp('/hosts/1');
+    await waitFor(() => expect(sockets()).toHaveLength(1));
+    const term = terminals()[0]!;
+    const stage = document.querySelector('.term-xterm') as HTMLElement;
+    // jsdom has no layout: make the host report a real rect.
+    stage.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 800, height: 400, right: 800, bottom: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    const writeText = vi.fn(async () => undefined);
+    const readText = vi.fn(async () => 'pasted');
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: { writeText, readText },
+      platform: 'Linux',
+      userAgent: 'Linux',
+    });
+    vi.useFakeTimers();
+    try {
+      const start = new Event('touchstart', { bubbles: true, cancelable: true });
+      Object.assign(start, {
+        touches: [{ clientX: 34, clientY: 28 }],
+      });
+      act(() => {
+        stage.dispatchEvent(start);
+        vi.advanceTimersByTime(500);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(term.selected.length).toBeGreaterThan(0));
+    const [selection] = term.selected;
+    expect(selection!.row).toBe(0);
+    expect(term.getSelection()).toContain('teemo');
+    const bar = await screen.findByRole('toolbar', { name: 'Selection actions' });
+    expect(within(bar).getByRole('button', { name: 'Copy selected text' })).toBeInTheDocument();
+    expect(within(bar).getByRole('button', { name: 'Select all visible' })).toBeInTheDocument();
+    expect(within(bar).getByRole('button', { name: 'Paste' })).toBeInTheDocument();
+    expect(within(bar).getByRole('button', { name: 'Cancel selection' })).toBeInTheDocument();
+
+    // Copy selection uses the clipboard API.
+    fireEvent.click(within(bar).getByRole('button', { name: 'Copy selected text' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining('teemo')));
+    expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).not.toBeInTheDocument();
+
+    // Long-press again (real timers now), then Select all marks the whole buffer.
+    act(() => {
+      const start = new Event('touchstart', { bubbles: true, cancelable: true });
+      Object.assign(start, { touches: [{ clientX: 34, clientY: 28 }] });
+      stage.dispatchEvent(start);
+    });
+    const bar2 = await screen.findByRole('toolbar', { name: 'Selection actions' }, { timeout: 2000 });
+    fireEvent.click(within(bar2).getByRole('button', { name: 'Select all visible' }));
+    expect(term.selectAllCalls).toBe(1);
+
+    // Escape dismisses the bar.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() =>
+      expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).not.toBeInTheDocument(),
+    );
+  });
 });

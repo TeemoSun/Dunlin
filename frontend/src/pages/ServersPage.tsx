@@ -23,6 +23,7 @@ import { GroupManager } from './servers/GroupManager';
 import { HostKeyDialog } from './servers/HostKeyDialog';
 import { ServerForm } from './servers/ServerForm';
 import { sortServers } from './servers/servers';
+import { Skeleton } from '../components/Skeleton';
 
 type Selection = number | 'new' | null;
 
@@ -192,7 +193,7 @@ export function ServersPage() {
           }
         />
       ) : status === 'loading' && hosts.length === 0 ? (
-        <ViewState icon="server" title={t('servers.loading')} />
+        <Skeleton label={t('servers.loading')} rows={6} columns={5} />
       ) : hosts.length === 0 && selection !== 'new' ? (
         <ViewState
           icon="server"

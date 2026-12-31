@@ -24,6 +24,7 @@ import type { MessageKey } from '../i18n/messages';
 import { copyText } from '../lib/browser';
 import { formatDate } from '../lib/format';
 import { ViewState } from './ViewState';
+import { Skeleton } from '../components/Skeleton';
 
 type LoadState =
   | { status: 'loading'; keys: ApiKey[] }
@@ -337,7 +338,7 @@ export function KeysPage() {
           }
         />
       ) : state.status === 'loading' && hasNoKeys ? (
-        <ViewState icon="key" title={t('keys.loading')} />
+        <Skeleton label={t('keys.loading')} rows={5} columns={4} />
       ) : hasNoKeys && selection !== 'new' ? (
         <ViewState
           icon="key"

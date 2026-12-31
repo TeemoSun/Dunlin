@@ -33,6 +33,10 @@ export function ShortcutsPanel({ open, onClose }: ShortcutsPanelProps) {
     { keys: 'Alt+W', label: t('terminal.shortcuts.close'), group: 'sessions' },
     { keys: 'Alt+↑', label: t('terminal.shortcuts.prev'), group: 'sessions' },
     { keys: 'Alt+↓', label: t('terminal.shortcuts.next'), group: 'sessions' },
+    { keys: 'Alt+Shift+←', label: t('terminal.shortcuts.moveLeft'), group: 'sessions' },
+    { keys: 'Alt+Shift+→', label: t('terminal.shortcuts.moveRight'), group: 'sessions' },
+    { keys: 'F2', label: t('terminal.shortcuts.rename'), group: 'sessions' },
+    { keys: 'Shift+F10', label: t('terminal.shortcuts.menu'), group: 'sessions' },
     { keys: 'Alt+?', label: t('terminal.shortcuts.help'), group: 'terminal' },
   ];
 

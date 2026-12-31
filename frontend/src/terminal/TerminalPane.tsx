@@ -30,6 +30,13 @@ import {
   terminalTheme,
   waitForTerminalFont,
 } from './terminalTheme';
+import {
+  cellGeometry,
+  clampFontSize,
+  pinchFontSize,
+  pointerDistance,
+  wordSelectionInLine,
+} from './gestures';
 import { normalizeEndReason } from './reconnect';
 import { installXtermStyleBridge } from './xtermBridge';
 
@@ -146,6 +153,15 @@ export function TerminalPane({
   const [ctrlArmed, setCtrlArmed] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  // C27: pinch-to-zoom state and the long-press selection action bar. The
+  // font size is a per-pane runtime value: it is not persisted (C10 asks for
+  // no settings UI).
+  const [fontSize, setFontSize] = useState<number>(() => terminalFontSize());
+  const fontSizeRef = useRef(fontSize);
+  fontSizeRef.current = fontSize;
+  // True once the user pinched; a viewport resize must not reset their size.
+  const customFontRef = useRef(false);
+  const [longPress, setLongPress] = useState<{ x: number; y: number; text: string } | null>(null);
 
   activeRef.current = active;
 
@@ -356,9 +372,12 @@ export function TerminalPane({
         : null;
     observer?.observe(host);
     const onWindowResize = () => {
-      const nextSize = terminalFontSize();
-      if (term.options.fontSize !== nextSize) {
-        term.options.fontSize = nextSize;
+      // A pinch-chosen size wins over the responsive default until reload.
+      if (!customFontRef.current) {
+        const nextSize = terminalFontSize();
+        if (term.options.fontSize !== nextSize) {
+          term.options.fontSize = nextSize;
+        }
       }
       if (host.clientWidth === 0) return;
       window.requestAnimationFrame(fitSoon);
@@ -535,6 +554,235 @@ export function TerminalPane({
     socketRef.current?.sendInput(encodeText(keyBarSequence(key, modes)));
     term?.focus();
   };
+
+  // Apply a pinch-chosen font size to xterm and refit the grid. xterm's
+  // fontSize option is a JS value, so no CSS and no CSP concern.
+  const applyFontSize = useCallback(
+    (next: number) => {
+      const term = termRef.current;
+      const size = clampFontSize(next);
+      customFontRef.current = true;
+      setFontSize(size);
+      // Starting a pinch leaves selection mode; the action bar must not linger.
+      setLongPress((previous) => (previous ? null : previous));
+      if (term && term.options.fontSize !== size) {
+        term.options.fontSize = size;
+      }
+      try {
+        fitRef.current?.fit();
+        if (term && term.cols > 0 && term.rows > 0) {
+          socketRef.current?.requestResize(term.cols, term.rows);
+        }
+      } catch {
+        /* A hidden pane cannot be fitted. */
+      }
+      showToast('info', t('terminal.pinch.zoom', { size }));
+    },
+    [showToast, t],
+  );
+
+  // Keep the pane's stored size applied whenever the pane mounts again.
+  useEffect(() => {
+    const term = termRef.current;
+    if (term && term.options.fontSize !== fontSize) {
+      term.options.fontSize = fontSize;
+    }
+  }, [fontSize]);
+
+  const selectAllVisible = useCallback(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.selectAll();
+    const selected = term.getSelection();
+    setLongPress((previous) =>
+      previous ? { ...previous, text: selected } : previous,
+    );
+  }, []);
+
+  const copyLongPressSelection = useCallback(async () => {
+    const term = termRef.current;
+    if (!term || !term.hasSelection()) {
+      showToast('info', t('terminal.touch.noSelection'));
+      return;
+    }
+    const text = term.getSelection();
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+        showToast('danger', t('terminal.clipboard.copyFailed'));
+        return;
+      }
+      await navigator.clipboard.writeText(text);
+      setLongPress(null);
+      showToast('info', t('terminal.clipboard.copied'));
+    } catch {
+      showToast('danger', t('terminal.clipboard.copyFailed'));
+    }
+  }, [showToast, t]);
+
+  const pasteIntoTerminal = useCallback(async () => {
+    const term = termRef.current;
+    if (!term) return;
+    if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+      showToast('danger', t('terminal.clipboard.pasteUnavailable'));
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) {
+        term.paste(text);
+        setLongPress(null);
+        showToast('info', t('terminal.touch.sent'));
+      }
+    } catch {
+      showToast('danger', t('terminal.clipboard.pasteFailed'));
+    }
+  }, [showToast, t]);
+
+  // Escape dismisses the long-press action bar (keyboard users of a touch device).
+  useEffect(() => {
+    if (!longPress) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setLongPress(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [longPress]);
+
+  // Touch gestures (C27) are bound to the terminal frame host, not to xterm's
+  // internals. Pointer events are used with touch-only filtering so a mouse
+  // on a desktop never triggers a pinch or a long-press.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+
+    // ---- Pinch to zoom ----
+    const pointers = new Map<number, { clientX: number; clientY: number }>();
+    let pinchStart: { distance: number; size: number } | null = null;
+    const handlePinchMove = () => {
+      if (!pinchStart || pointers.size < 2) return;
+      const [a, b] = Array.from(pointers.values());
+      if (!a || !b) return;
+      const distance = pointerDistance(a, b);
+      applyFontSize(pinchFontSize(pinchStart.size, pinchStart.distance, distance));
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') return;
+      pointers.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
+      if (pointers.size === 2) {
+        const [a, b] = Array.from(pointers.values());
+        if (a && b) {
+          pinchStart = {
+            distance: pointerDistance(a, b),
+            size: fontSizeRef.current,
+          };
+          // A second finger means the gesture is a pinch, not a selection.
+          setLongPress((previous) => (previous ? null : previous));
+          cancelLongPress();
+          // Only multi-touch is prevented; a one-finger drag keeps scrolling.
+          event.preventDefault();
+        }
+      }
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') return;
+      if (!pointers.has(event.pointerId)) return;
+      pointers.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
+      if (pinchStart && pointers.size >= 2) {
+        event.preventDefault();
+        handlePinchMove();
+      }
+    };
+    const endPointer = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') return;
+      pointers.delete(event.pointerId);
+      if (pointers.size < 2) pinchStart = null;
+    };
+
+    // ---- Long press: select the word under the finger ----
+    let longPressTimer: ReturnType<typeof setTimeout> | null = null;
+    let downAt: { x: number; y: number } | null = null;
+    const cancelLongPress = () => {
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+      downAt = null;
+    };
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) {
+        cancelLongPress();
+        return;
+      }
+      const touch = event.touches[0];
+      if (!touch) return;
+      cancelLongPress();
+      downAt = { x: touch.clientX, y: touch.clientY };
+      longPressTimer = setTimeout(() => {
+        longPressTimer = null;
+        const start = downAt;
+        downAt = null;
+        if (!start) return;
+        const term = termRef.current;
+        if (!term) return;
+        const rect = host.getBoundingClientRect();
+        const x = Math.max(0, Math.min(start.x - rect.left, rect.width));
+        const y = Math.max(0, Math.min(start.y - rect.top, rect.height));
+        const { cellWidth, cellHeight } = cellGeometry(
+          fontSizeRef.current,
+          TERMINAL_LINE_HEIGHT,
+        );
+        // The visual padding of .term-xterm inside the host.
+        const padding = 12;
+        const column = Math.max(0, Math.floor((x - padding) / cellWidth));
+        const screenRow = Math.max(0, Math.floor((y - padding) / cellHeight));
+        const buffer = term.buffer.active;
+        const row = Math.min(buffer.length - 1, buffer.viewportY + screenRow);
+        const line = buffer.getLine(row);
+        if (!line) return;
+        const text = line.translateToString(true);
+        const word = wordSelectionInLine(text, column);
+        if (word.length > 0) {
+          // Public selection API: 0-based column and buffer row.
+          term.select(word.start, row, word.length);
+        }
+        const selected = term.getSelection() || text.slice(word.start, word.start + word.length);
+        setLongPress({ x: start.x, y: start.y, text: selected });
+      }, 500);
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      const start = downAt;
+      // A finger that wanders is a scroll, not a press; keep the press armed
+      // until it moves more than 10px so tiny jitter does not cancel it.
+      if (!start || !touch) return;
+      if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) {
+        cancelLongPress();
+      }
+    };
+    const onTouchEnd = () => cancelLongPress();
+
+    // Capture phase: multi-touch pinch must be preventable before xterm's own
+    // touch handling sees it; one-finger scrolling is never prevented.
+    host.addEventListener('pointerdown', onPointerDown, { capture: true });
+    host.addEventListener('pointermove', onPointerMove, { capture: true });
+    host.addEventListener('pointerup', endPointer, { capture: true });
+    host.addEventListener('pointercancel', endPointer, { capture: true });
+    host.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
+    host.addEventListener('touchmove', onTouchMove, { passive: true, capture: true });
+    host.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
+    host.addEventListener('touchcancel', onTouchEnd, { passive: true, capture: true });
+    return () => {
+      cancelLongPress();
+      host.removeEventListener('pointerdown', onPointerDown, { capture: true });
+      host.removeEventListener('pointermove', onPointerMove, { capture: true });
+      host.removeEventListener('pointerup', endPointer, { capture: true });
+      host.removeEventListener('pointercancel', endPointer, { capture: true });
+      host.removeEventListener('touchstart', onTouchStart, { capture: true });
+      host.removeEventListener('touchmove', onTouchMove, { capture: true });
+      host.removeEventListener('touchend', onTouchEnd, { capture: true });
+      host.removeEventListener('touchcancel', onTouchEnd, { capture: true });
+    };
+  }, [applyFontSize]);
 
   const rejoinDetail = useMemo(() => {
     if (!rejoin) return '';
@@ -826,6 +1074,47 @@ export function TerminalPane({
           {t('terminal.keys.end')}
         </button>
       </div>
+
+      {longPress ? (
+        <div
+          className="term-touchbar"
+          role="toolbar"
+          aria-label={t('terminal.touch.label')}
+        >
+          <span className="term-touchbar-count" role="status">
+            {t('terminal.touch.selected', { count: longPress.text.length })}
+          </span>
+          <div className="term-touchbar-actions">
+            <button
+              type="button"
+              className="term-key"
+              onClick={() => void copyLongPressSelection()}
+            >
+              {t('terminal.touch.select')}
+            </button>
+            <button type="button" className="term-key" onClick={selectAllVisible}>
+              {t('terminal.touch.selectAll')}
+            </button>
+            <button
+              type="button"
+              className="term-key"
+              onClick={() => void pasteIntoTerminal()}
+            >
+              {t('terminal.touch.paste')}
+            </button>
+            <button
+              type="button"
+              className="term-key"
+              onClick={() => {
+                termRef.current?.clearSelection();
+                setLongPress(null);
+              }}
+            >
+              {t('terminal.touch.cancel')}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {toast ? (
         <div className={cx('term-toast', toast.tone === 'danger' && 'is-danger')} role="status">

@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
 import { useAuth } from '../auth/AuthProvider';
 import { useHosts } from '../hosts/HostsProvider';
 import {
@@ -15,6 +24,7 @@ import { Icon } from './Icon';
 import { IconButton } from './IconButton';
 import { LanguageToggle, ThemeToggle } from './Toggles';
 import { StatusDot, type StatusTone } from './StatusDot';
+import { MobileBottomNav } from './MobileBottomNav';
 
 export type ControlPage = 'servers' | 'keys' | 'audit' | 'settings';
 export type HostView = 'terminal' | 'files' | 'monitor';
@@ -46,6 +56,35 @@ const CONTROL_ITEMS: Array<{
 
 const HOST_VIEWS: HostView[] = ['terminal', 'files', 'monitor'];
 
+const RAIL_STORAGE_KEY = 'dunlin.rail';
+const RAIL_WIDTH_STORAGE_KEY = 'dunlin.railWidth';
+const RAIL_WIDTH_DEFAULT = 272;
+const RAIL_WIDTH_MIN = 220;
+const RAIL_WIDTH_MAX = 420;
+const RAIL_WIDTH_STEP = 16;
+
+function clampRailWidth(value: number): number {
+  if (!Number.isFinite(value)) return RAIL_WIDTH_DEFAULT;
+  return Math.min(RAIL_WIDTH_MAX, Math.max(RAIL_WIDTH_MIN, Math.round(value)));
+}
+
+function readCollapsed(): boolean {
+  try {
+    return localStorage.getItem(RAIL_STORAGE_KEY) === 'collapsed';
+  } catch {
+    return false;
+  }
+}
+
+function readRailWidth(): number {
+  try {
+    const stored = Number(localStorage.getItem(RAIL_WIDTH_STORAGE_KEY));
+    return stored ? clampRailWidth(stored) : RAIL_WIDTH_DEFAULT;
+  } catch {
+    return RAIL_WIDTH_DEFAULT;
+  }
+}
+
 export function AppShell({
   activeControl,
   activeHostId = null,
@@ -61,6 +100,12 @@ export function AppShell({
   const { t } = useI18n();
   const { hosts, groups, status: hostsStatus, reload } = useHosts();
   const [railOpen, setRailOpen] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState(readCollapsed);
+  const [railWidth, setRailWidth] = useState(readRailWidth);
+  const [resizing, setResizing] = useState(false);
+  const appRef = useRef<HTMLDivElement>(null);
+  const railToggleRef = useRef<HTMLButtonElement>(null);
+  const resizeStartRef = useRef<{ x: number; width: number } | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const railRef = useRef<HTMLElement>(null);
   const wasOpenRef = useRef(false);
@@ -70,6 +115,90 @@ export function AppShell({
   const hasHosts = hosts.length > 0;
 
   const closeRail = useCallback(() => setRailOpen(false), []);
+
+  // The rail width is a dynamic geometry value, so it is published as a CSS
+  // custom property through CSSOM (CSP `style-src 'self'` allows this; inline
+  // style attributes are still not used for static styling).
+  useEffect(() => {
+    appRef.current?.style.setProperty('--rail-width', `${railWidth}px`);
+  }, [railWidth]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(RAIL_STORAGE_KEY, railCollapsed ? 'collapsed' : 'open');
+    } catch {
+      /* Storage may be unavailable; the collapse still works for this tab. */
+    }
+  }, [railCollapsed]);
+
+  const commitRailWidth = useCallback((next: number) => {
+    const clamped = clampRailWidth(next);
+    setRailWidth(clamped);
+    try {
+      localStorage.setItem(RAIL_WIDTH_STORAGE_KEY, String(clamped));
+    } catch {
+      /* ignore storage failures */
+    }
+  }, []);
+
+  const toggleRailCollapsed = useCallback(() => {
+    setRailCollapsed((previous) => {
+      const next = !previous;
+      // Focus must not stay on a rail that is about to be hidden.
+      if (next) {
+        window.requestAnimationFrame(() => railToggleRef.current?.focus());
+      }
+      return next;
+    });
+  }, []);
+
+  const onResizerPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 && event.pointerType !== 'touch') return;
+    event.preventDefault();
+    resizeStartRef.current = { x: event.clientX, width: railWidth };
+    setResizing(true);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      /* jsdom and older browsers lack pointer capture. */
+    }
+  };
+
+  const onResizerPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = resizeStartRef.current;
+    if (!start) return;
+    commitRailWidth(start.width + (event.clientX - start.x));
+  };
+
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!resizeStartRef.current) return;
+    resizeStartRef.current = null;
+    setResizing(false);
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const onResizerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      commitRailWidth(railWidth - RAIL_WIDTH_STEP);
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      commitRailWidth(railWidth + RAIL_WIDTH_STEP);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      commitRailWidth(RAIL_WIDTH_MIN);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      commitRailWidth(RAIL_WIDTH_MAX);
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      commitRailWidth(RAIL_WIDTH_DEFAULT);
+    }
+  };
 
   useEffect(() => {
     if (!railOpen) return;
@@ -257,11 +386,48 @@ export function AppShell({
         {t('shell.skipToContent')}
       </a>
       <div className={cx('rail-backdrop', railOpen && 'is-open')} aria-hidden="true" onClick={closeRail} />
-      <div className="app">
+      <div
+        ref={appRef}
+        className={cx(
+          'app',
+          railCollapsed && 'is-rail-collapsed',
+          resizing && 'is-resizing',
+          'polish-has-bottom-nav',
+        )}
+      >
         {rail}
+        {!railCollapsed ? (
+          <div
+            className="rail-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('rail.resize')}
+            aria-valuemin={RAIL_WIDTH_MIN}
+            aria-valuemax={RAIL_WIDTH_MAX}
+            aria-valuenow={railWidth}
+            aria-valuetext={`${railWidth}px`}
+            tabIndex={0}
+            title={t('rail.resize')}
+            onPointerDown={onResizerPointerDown}
+            onPointerMove={onResizerPointerMove}
+            onPointerUp={endResize}
+            onPointerCancel={endResize}
+            onKeyDown={onResizerKeyDown}
+            onDoubleClick={() => commitRailWidth(RAIL_WIDTH_DEFAULT)}
+          />
+        ) : null}
         <main className="main" id="main-content" tabIndex={-1}>
           <header className={cx('topbar', activeControl && 'is-control')}>
             <div className="host-head">
+              <IconButton
+                ref={railToggleRef}
+                icon="menu"
+                label={railCollapsed ? t('rail.expand') : t('rail.collapse')}
+                className="rail-toggle"
+                aria-expanded={!railCollapsed}
+                aria-controls="host-rail"
+                onClick={toggleRailCollapsed}
+              />
               <IconButton
                 ref={menuButtonRef}
                 icon="menu"
@@ -313,6 +479,12 @@ export function AppShell({
           <div className={cx('view', activeControl && 'control-view')}>{children}</div>
         </main>
       </div>
+      <MobileBottomNav
+        activeControl={activeControl}
+        activeHostId={activeHostId}
+        view={viewSwitch?.current}
+        hostCount={hosts.length}
+      />
     </>
   );
 }

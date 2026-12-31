@@ -13,7 +13,6 @@ import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
 import { IconButton } from '../../components/IconButton';
 import { Link } from '../../components/Link';
-import { Spinner } from '../../components/Spinner';
 import { useI18n } from '../../i18n/I18nProvider';
 import { errorCopy, type ErrorCopy } from '../../i18n/errors';
 import { cx } from '../../lib/cx';
@@ -47,6 +46,7 @@ import {
 import { PreviewDialog } from './files/PreviewDialog';
 import { TransfersPanel } from './files/TransfersPanel';
 import { useFileTransfers } from './files/useFileTransfers';
+import { Skeleton } from '../../components/Skeleton';
 
 type SideTab = 'details' | 'transfers';
 
@@ -630,10 +630,13 @@ export function FilesWorkspace({ host }: { host: Host }) {
               }
             />
           ) : loadState === 'loading' && listing.path === '' ? (
-            <div className="files-loading" role="status">
-              <Spinner size={18} />
-              <span>{t('files.loading')}</span>
-            </div>
+            <Skeleton
+              tone="files"
+              label={t('files.loading')}
+              rows={6}
+              columns={4}
+              className="files-skeleton"
+            />
           ) : listing.entries.length === 0 ? (
             <EmptyFolder
               path={listing.path}
