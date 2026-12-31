@@ -1,4 +1,4 @@
-# Dunlin frontend — management pages
+# Dunlin frontend — management pages and Monitor
 
 React + TypeScript + Vite implementation of the **Tideline** design system for
 Dunlin: a self-hosted web terminal whose SSH sessions live on the server, not in
@@ -15,9 +15,13 @@ write-only credentials, jump hosts, proxies, connection tests, host-key
 confirmation and recovery), **API keys** (one-time secrets, per-key
 permissions, revocation), **Audit log** (server-side filters, cursor paging,
 event detail), and **Settings** (password change, TOTP enrollment with QR and
-one-time recovery codes, active sessions, account facts). Terminal, SFTP and
-monitoring views remain explicit placeholders for later phases and say so on
-screen.
+one-time recovery codes, active sessions, account facts).
+
+The Monitor phase (this worktree) replaces the Monitor placeholder with a
+real, API-backed **Host signals** view: CPU / memory / network history for
+1h, 24h or 7d, the Top processes stored with the latest sample, and a “Now”
+panel of facts from that same sample. Terminal and SFTP views remain explicit
+placeholders for later phases and say so on screen.
 
 Visual authority is [`../DESIGN.md`](../DESIGN.md); the approved static comp is
 [`../design/demo/`](../design/demo/). Tokens, fonts, the notched-ring mark and
@@ -178,7 +182,8 @@ The remembered post-login target is kept in memory only and consumed once
 | Route | Status |
 | --- | --- |
 | `/setup`, `/login`, `/totp` | Implemented against the real API |
-| `/hosts/:id`, `/hosts/:id/files`, `/hosts/:id/monitor` | Shell implemented; each view is an explicit “arrives in a later phase” placeholder with no fake data |
+| `/hosts/:id`, `/hosts/:id/files` | Shell implemented; each view is an explicit “arrives in a later phase” placeholder with no fake data |
+| `/hosts/:id/monitor` | Implemented against the monitoring read API: 1h/24h/7d signal history, Top processes, Now facts, collection status/notices, polling and manual refresh (see “Monitor” below) |
 | `/servers` | Implemented: host list with groups/status/latency, create/edit/delete, groups dialog, write-only credentials, jump host/proxy, env vars, connection test, host-key trust and mismatch handling, Forget host key |
 | `/keys` | Implemented: list, create with one-time secret dialog, edit name/permissions, revoke; revoked keys stay listed read-only |
 | `/audit` | Implemented: real list, action/outcome filters, cursor pagination, expandable detail, empty/error states |
@@ -310,6 +315,132 @@ the API; nothing is invented by the UI.
 - `AuthProvider` gained `refreshSession()` (re-read `/auth/me` after account
   changes); `HostsProvider` gained `setHosts`/`setGroups` for immediate list
   updates after mutations, and `reload()` for a consistent refresh.
+
+## Monitor (`/hosts/:id/monitor`)
+
+The **Host signals** view reads the monitoring read API (API.md 5D). It never
+invents a value: a missing metric is an em dash, a gap in the history breaks
+the line, and an empty range says so instead of drawing a zero line.
+
+### Requests and data
+
+- `GET /hosts/{id}/monitoring/latest` on mount, on manual Refresh, on each poll
+  and when the tab becomes visible again. It supplies the status block
+  (`status`, `last_error_code`, `last_error`, `last_success_at`,
+  `last_failure_at`, `consecutive_failures`, `backoff`, `backoff_until`,
+  `never_sampled`), the latest successful sample (`sample`, nullable) and the
+  Top-N list (`processes`, nullable: `null` means no sample, `[]` means the
+  host has samples but Top N is 0/unreadable).
+- `GET /hosts/{id}/monitoring/history?range=<1h|24h|7d>&bucket=<seconds>&max_points=<n>`
+  for the selected range. The request uses whole-minute buckets so the header
+  can state the real aggregation: 1h → 60s / max 120, 24h → 300s / max 320,
+  7d → 1800s / max 360. These stay inside the server's max_points limit
+  (61 / 289 / 337 aligned buckets worst case).
+- The Top processes panel uses `latest.processes`; it makes **no** separate
+  `/processes` request. Process history and per-process detail are not fetched
+  (the API exposes them, the UI does not use them in this phase).
+- All values come from the response. The header's `Sampled every 60s` and
+  `default retention 1 year` are labelled **defaults** (their `title` names
+  `DUNLIN_MONITORING_INTERVAL` / `DUNLIN_MONITORING_RETENTION`); the UI does not
+  read the server's configured values. The bucket line uses the response's
+  `bucket_seconds` and says `1 sample per bucket` when every point has
+  `sample_count === 1`, otherwise `aggregated to 1m / 5m / 30m`.
+
+### Chart
+
+- Three stacked rows (CPU %, memory used, network inbound) share one bottom
+  time axis of five local-time labels (month-day for 7d, HH:MM otherwise).
+  The x axis maps real timestamps into `[from, to]`, so data that only fills
+  part of the window sits at its real position rather than being stretched.
+- Each row is an SVG (`viewBox 0 0 100 100`, `preserveAspectRatio="none"`,
+  `role="img"` plus an aria label with the range, current value and peak) with
+  a smooth Catmull-Rom line and a filled area to the baseline. Only real
+  non-null buckets are plotted; a null bucket **or** a timestamp gap longer
+  than 1.5 buckets breaks the line into a new subpath. A single bucket still
+  renders as a short visible dash. No zero-filling.
+- Row readouts: current CPU % and peak; memory used and its total (the
+  window's maximum `memory_total_bytes`, from the snapshot or buckets, so the
+  scale is stable); network inbound and `out` (transmit) rate, scaled to its
+  observed peak. The current reading prefers `latest.sample`, falls back to
+  the last non-null bucket in range and notes `last in range`.
+- Scale: CPU 0–100; memory 0–total RAM; network 0–peak. Units are formatted as
+  KiB/MiB/GiB/TiB (1 KiB steps), rates per second, and percentages; em dash
+  when absent.
+- A range with zero points shows a panel-empty state instead of three empty
+  rows; the copy distinguishes collection disabled from waiting for the first
+  collection. An all-null series keeps the rows but overlays `No data in
+  range` and emits no path.
+
+### Now panel and Top processes
+
+- **Now** is a definition grid built from `latest.sample` only: load avg
+  (1/5/15), disk used (`% · used / total`; `used / —` when total is unknown,
+  `— / total` when only total exists), disk read/write rates, disk IOPS
+  (read / write), swap used/total, temperature (`CPU … · disk …`, one em dash
+  when both are missing), process count, uptime (at most two units) and the
+  sample time. A host with no sample shows `No readings yet` rather than a
+  grid of zeros.
+- **Top processes** lists the `latest.processes` rows with name (pid in the
+  row title), an SVG ratio bar relative to the busiest process in that
+  snapshot (an SVG `<rect>`, not an inline style — CSP `style-src 'self'`
+  forbids inline styles), CPU % and RSS. Empty array → `No process snapshot
+  in this sample` (mentions `DUNLIN_MONITORING_TOP_N=0`); no sample → `No
+  sample yet`.
+
+### Status, notices and errors
+
+- Status labels from `latest.status`: `ok` → Collecting, `pending` → Pending,
+  `failing` → Failing, `backoff` → Backing off, `disabled` → Collection off,
+  each with the shared status dot tones. The Now panel header repeats the
+  label and last sample time.
+- Closed-form notices: `disabled` (collection off; stored history stays
+  readable — the UI still shows history when `status=disabled` and samples
+  exist), `pending` (waiting for the first collection), `failing` and
+  `backoff` (last attempt time, classified failure label and a per-category
+  hint; backoff also shows `backoff_until` or that Dunlin retries on its own).
+  Key / credential / connection / unsupported failures show an **Open
+  Servers** link; there is no fake “collect now” button (collection is
+  server-scheduled).
+- `last_error_code` mapping covers the API's codes
+  (`host_key_unverified`, `host_key_mismatch`, `credential_missing`,
+  `credential_unreadable`, `private_key_invalid`,
+  `private_key_passphrase_required`, `auth_failed`, `connection_failed`,
+  `timeout`, `exec_failed`, `parse_failed`, `unsupported_host`, `canceled`,
+  `internal_error`). Unknown codes stay visible verbatim as `Collection
+  failed ({code})`.
+- Request errors: `monitoring_unavailable` → “Monitoring is not available”
+  (not shown as zero), `not_found` → Host not found, `validation_error` →
+  the history request was rejected; other codes reuse the shared `errorCopy`.
+  A failed **initial** latest load shows a full ViewState with Retry and Back
+  to hosts. A failed **refresh** keeps the previous data and adds a danger
+  notice with Retry. A failed history load with no data shows an inline error
+  with Retry inside the signal panel.
+
+### Refresh, polling and races
+
+- Manual **Refresh** reloads latest and history together (button shows a
+  spinner/`Refreshing…`); it is disabled while in flight.
+- Automatic polling every 30s while the page is visible (collection defaults
+  to 60s). `visibilitychange` pauses the interval while hidden and an immediate
+  refresh runs when the tab becomes visible again. The interval and in-flight
+  requests are cleaned up on unmount.
+- History range switches abort the previous request and use a monotonically
+  increasing sequence number, so a slow response for an old range can never
+  overwrite the newly selected one. Old data is kept visible while a new range
+  loads.
+
+### Accessibility and responsive layout
+
+- Charts are `role="img"` with a descriptive label; the time axis is
+  `aria-hidden` (its labels are decorative duplicates of the range);
+  range buttons use `aria-pressed` inside a labelled group; notices use
+  `role="status"` / `role="alert"`; panels are labelled regions. Text, not
+  color alone, carries status.
+- Below 980px the side panels stack under the chart; below 720px the signal
+  rows narrow (the plot keeps a 64px height) and axis labels 2 and 4 are
+  hidden. No horizontal overflow at 390×844. No shadows or gradients; all
+  Monitor classes are `monitor-*` in `src/styles/monitor.css`, using the
+  existing tokens.
 
 ## Theme, language and self-hosted assets
 
@@ -477,14 +608,35 @@ backend is required. Covered:
   status refresh), rejected enable code keeping the QR, malformed code, disable
   with confirmation and error retention, active sessions list/current marker/
   revoke, session load error with refresh, account facts.
+- `src/pages/host/monitor.test.ts` — pure Monitor helpers: byte / rate /
+  percent / temperature / load / IOPS / integer / uptime / bucket
+  formatting; local sample-time labels; chart paths (smooth Catmull-Rom path
+  and baseline-closed area, null/time-gap breaks, single-bucket dash, all-null
+  empty series), CPU/memory/network scales; current-reading precedence
+  (snapshot over last bucket); five local axis ticks; failure-code mapping
+  (unknown code kept verbatim) and the `monitoring_unavailable` / `not_found`
+  / `validation_error` copy.
+- `src/pages/monitor.test.tsx` — Monitor view against the real API shape:
+  header meta and three signal rows, Top processes and Now built from
+  `latest.sample`/`latest.processes`; history requests with the per-range
+  bucket + max_points and re-request on range switch; real empty state with no
+  paths; never zero-filling an all-null series; line break at a null bucket
+  and em dashes for missing Now fields; waiting-for-first-collection;
+  empty-range vs empty-process states; failing notice with classified code and
+  Open Servers; key-failure hint; backoff with the real `backoff_until`;
+  disabled collection keeping stored history readable; unknown error code;
+  Top N = 0; unavailable retry → recovery; history-only failure retry;
+  failed refresh keeping previous data + error notice; manual refresh with no
+  full-page loading state; 30s polling with hidden pause / visible resume;
+  unmount cleanup; stale range response ignored.
 
 ## Current scope and limitations
 
 Implemented: scaffold, design system and base components, API client, auth
 lifecycle (setup / login / MFA / logout / session restore / guards), app shell
 with real host list, three-way theme, bilingual copy, responsive shell, and the
-four management pages above (Servers, API keys, Audit log, Settings security),
-with tests and this README.
+four management pages above (Servers, API keys, Audit log, Settings security)
+plus the API-backed Monitor view, with tests and this README.
 
 Known limitations / not implemented in this phase:
 
@@ -507,8 +659,15 @@ Known limitations / not implemented in this phase:
   remaining count (unlike the static demo).
 - Revoking the **current** session is not offered in Settings (sign-out is the
   explicit way out), matching the API's “current clears the cookie” behavior.
-- The **session drawer / terminal tabs**, Terminal, Files and Monitor views are
-  still labelled placeholders from the previous phase.
+- The **session drawer / terminal tabs**, Terminal and Files views are still
+  labelled placeholders from the previous phase.
+- **Monitor limits in this phase**: there is no way to trigger a collection
+  from the UI (collection is server-scheduled; the UI only reports status);
+  Top processes are a snapshot only — no process history, per-process detail
+  or jump to a process; history is returned as server buckets, not individual
+  samples; the header's interval and retention lines are labelled defaults
+  rather than read from the running configuration; charts have no tooltip,
+  zoom or crosshair; and all times are shown in the browser's local timezone.
 - Accessibility is baseline (labels, focus, dialog Escape/trap/restore), not a
   dedicated audit; PWA/native/WebGL/custom themes/additional languages remain
   out of scope.
@@ -561,6 +720,36 @@ note; ordered mobile dialog actions Cancel-first; surfaced “Never used” and
 
 Screenshots were for inspection only and are not committed. `impeccable detect`
 over `frontend/src` reported 0 findings.
+
+### Monitor check (this phase)
+
+Against a real backend (temporary port 18093, temporary data directory, random
+`DUNLIN_ENCRYPTION_KEY`) through the Vite dev server at port 5193, driven with
+headless Chrome over CDP at 1440×900 and 390×844, dark and light, English and
+Chinese:
+
+- `DUNLIN_MONITORING_ENABLED=false` with no samples: disabled notice + `No
+  readings yet` Now panel + disabled empty-state copy in the signal panel.
+- 52 real-format samples inserted into the temporary SQLite database (a
+  deliberate 41–48 minute gap, plus process rows and host state), backend
+  restarted with collection still off: three segmented signal rows with the
+  gap broken, memory total and network rx/tx, Top processes and all Now facts
+  rendered; 1h/24h/7d switches and the 7d axis labels (Dec 24–Dec 31 with only
+  1h of data, positioned at the real right edge).
+- Backend restarted with `DUNLIN_MONITORING_ENABLED=true` and
+  `DUNLIN_MONITORING_INTERVAL=5s` for a host with no stored credential: real
+  `status=failing`, `last_error_code=credential_missing`; the UI showed the
+  Failing notice, the credential hint, the Open Servers link and the Failing
+  status dot, with the previously stored history still readable.
+- Document `scrollWidth === clientWidth` at 1440 and 390; no console errors on
+  the final runs.
+
+Findings acted on: disabled + never-sampled used to show “Waiting for the
+first collection”, now has its own `Collection is off — no samples stored`
+copy; disk used with an unknown total now reads `used / —` instead of a bare
+value; byte formatting keeps one decimal for large units; the Top-process
+list uses a fixed 7px gap instead of space-between so the rows sit under the
+panel heading.
 
 ## Dependencies
 

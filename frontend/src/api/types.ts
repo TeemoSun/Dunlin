@@ -262,3 +262,75 @@ export interface TotpEnableResponse {
   recovery_codes: string[];
   recovery_codes_remaining: number;
 }
+
+/* ---------------------------------------------------------------------------
+ * Host monitoring reads (backend/API.md 5D.1–5D.5). Every metric field is
+ * nullable: the backend stores NULL when a metric is unavailable and never
+ * fabricates a zero.
+ * ------------------------------------------------------------------------- */
+
+export interface MonitoringPoint {
+  ts: string;
+  sample_count: number;
+  cpu_pct: number | null;
+  cpu_iowait_pct: number | null;
+  cpu_cores: number | null;
+  load1: number | null;
+  load5: number | null;
+  load15: number | null;
+  uptime_seconds: number | null;
+  process_count: number | null;
+  memory_total_bytes: number | null;
+  memory_used_bytes: number | null;
+  memory_available_bytes: number | null;
+  swap_total_bytes: number | null;
+  swap_used_bytes: number | null;
+  disk_total_bytes: number | null;
+  disk_used_bytes: number | null;
+  disk_read_bytes_per_second: number | null;
+  disk_write_bytes_per_second: number | null;
+  disk_read_iops: number | null;
+  disk_write_iops: number | null;
+  net_rx_bytes_per_second: number | null;
+  net_tx_bytes_per_second: number | null;
+  temp_cpu_celsius: number | null;
+  temp_disk_celsius: number | null;
+}
+
+export interface MonitoringProcess {
+  pid: number;
+  name: string;
+  cpu_pct: number | null;
+  memory_pct: number | null;
+  rss_bytes: number | null;
+}
+
+export interface MonitoringHistoryResponse {
+  host_id: number;
+  host_name: string;
+  from: string;
+  to: string;
+  bucket_seconds: number;
+  points: MonitoringPoint[];
+}
+
+export type MonitoringStatus = 'ok' | 'failing' | 'backoff' | 'pending' | 'disabled';
+
+export type MonitoringRange = '1h' | '24h' | '7d';
+
+export interface MonitoringLatestResponse {
+  host_id: number;
+  host_name: string;
+  enabled: boolean;
+  status: MonitoringStatus;
+  last_error_code: string;
+  last_error: string;
+  last_success_at: string | null;
+  last_failure_at: string | null;
+  consecutive_failures: number;
+  backoff: boolean;
+  backoff_until: string | null;
+  never_sampled: boolean;
+  sample: MonitoringPoint | null;
+  processes: MonitoringProcess[] | null;
+}

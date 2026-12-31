@@ -8,6 +8,7 @@ import './styles/tokens.css';
 import './styles/base.css';
 import './styles/components.css';
 import './styles/management.css';
+import './styles/monitor.css';
 
 const container = document.getElementById('root');
 if (!container) {
