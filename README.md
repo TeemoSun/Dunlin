@@ -11,7 +11,7 @@
 
 ---
 
-> **项目状态**：需求规划已完成，已进入实现阶段。后端已完成认证、主机与 SSH 连接层，终端会话与 WebSocket 进行中；前端目前只有 Tideline 风格的静态 HTML Demo，正式 React 前端尚未开始。范围决策见 [`docs/feature-decisions.md`](./docs/feature-decisions.md)。
+> **项目状态**：需求规划已完成，已进入实现阶段。后端已完成认证、主机与 SSH 连接层，终端会话与 WebSocket 进行中；前端已有 Tideline 风格的静态 HTML Demo 与设计系统文档 [`DESIGN.md`](./DESIGN.md)，正式 React 前端尚未开始。范围决策见 [`docs/feature-decisions.md`](./docs/feature-decisions.md)。
 
 Dunlin 是一个面向个人 / 小型自托管场景的 Web 终端。核心理念是：**浏览器只是终端窗口，SSH 会话由服务端持有**。刷新页面、切换网络、关闭标签页或短暂断网后，重新打开仍可接回原来的会话与终端画面。
 
@@ -23,8 +23,8 @@ Dunlin 是一个面向个人 / 小型自托管场景的 Web 终端。核心理�
 | 后端：认证、SQLite、TOTP、审计、主机 / 凭据 / SSH 连接 | 已完成，见 [`backend/`](./backend/) |
 | 后端：终端会话保活 / WebSocket | 进行中 |
 | 后端：SFTP、监控采集、Agent API | 待开始 |
-| 前端：Tideline 界面 Demo | 已有首版，见 [`design/demo/`](./design/demo/)；登录 / 初始化 / TOTP 等界面待补 |
-| 前端：正式 React 实现 | 待开始（先补界面设计并写 `DESIGN.md`） |
+| 前端：Tideline 界面 Demo 与设计系统 | 已有首版，见 [`design/demo/`](./design/demo/) 与 [`DESIGN.md`](./DESIGN.md)；认证 / 会话 / SFTP 流程界面在补 |
+| 前端：正式 React 实现 | 待开始（设计系统已就绪） |
 | Docker 镜像 / GHCR 分发 | 待开始 |
 
 ## 界面 Demo
@@ -70,6 +70,7 @@ Demo 的视觉方向是 **Tideline（潮位站 / 现场记录）**。入口与�
 - [产品上下文](./PRODUCT.md)
 - [开发约定](./AGENTS.md)
 - [后端说明](./backend/README.md) · [后端 API](./backend/API.md)
+- [设计系统](./DESIGN.md)
 - [界面 Demo 说明](./design/demo/README.md)
 
 ## 仓库结构
@@ -77,6 +78,7 @@ Demo 的视觉方向是 **Tideline（潮位站 / 现场记录）**。入口与�
 ```text
 backend/          Go 后端：认证、主机、SSH 连接层、终端会话（进行中）
 design/demo/      Tideline 静态界面 Demo、字体与预览图
+DESIGN.md         设计系统（token、组件、规范）
 docs/             需求、决策、审查与交付分期
 PRODUCT.md        产品上下文
 AGENTS.md         项目开发约定
