@@ -408,6 +408,16 @@ Dunlin 的界面是一间安静的海岸观测站：深色的主机侧栏像夜�
 - **错误**：主机密钥未确认/变化显示专用说明并链接到 Servers（不在此流程提供信任按钮）；其余 SFTP 错误码映射为可读中英文文案，统一采用现有空/错误状态组件。
 - **样式**：`src/styles/files.css`（`files-`/`file-`/`sftp-`/`transfer-` 前缀），不改共享 `components.css` 既有规则。
 
+### Monitor（Host signals）实现补充
+- **数据与状态**：只读取 `GET /hosts/{id}/monitoring/latest`（含 sample/processes/status）与 `history?range=&bucket=&max_points=`；范围对应 1h→60s 桶、24h→300s 桶、7d→1800s 桶（保持点数在 `max_points` 内），桶聚合由服务端完成。30s 轮询，标签页隐藏时暂停并在恢复时刷新；手动 Refresh；AbortController + 序号防旧响应覆盖。
+- **图表**：三行信号（CPU / 内存 / 网络）共用时间轴，x 按真实时间戳映射（不拉伸），null 或超过 1.5 个桶间隔处**断线**、不补 0；单桶点显示短横；整行无数据时显示 "No data in range" 而不是假曲线。SVG 用 `role="img"` + 含范围/当前值/峰值的 aria-label，轴标签 `aria-hidden`，范围按钮 `aria-pressed`。
+- **读数与单位**：当前值优先取 `latest.sample`，否则取范围内最后一个非空桶并标注 "last in range"；峰值由界面按真实数据计算。字节/速率/百分比/温度/负载/uptime 统一格式化；缺失字段显示 "—"；`processes: null`（无样本）与 `[]`（Top N=0 或不可读）使用不同空态文案。
+- **Top processes**：名称（pid 作为 title 提示）、按相对最大 CPU 的比例条（SVG rect，不用内联 style，满足 CSP）、CPU% 与 RSS。
+- **状态提示**：`ok`/`pending`/`failing`/`backoff`/`disabled` 分别以状态点 + notice 呈现；`failing`/`backoff` 显示最近失败时间、失败分类（可读标签 + 提示，未知 code 原样显示）与 `backoff_until`/自动重试说明；密钥/凭据/连接/不支持类失败给出 Open Servers 入口；不提供伪造的“立即采集”按钮（采集由服务端调度），Refresh 只重新读取。历史在 `disabled` 时仍可读。
+- **错误与空态**：首次 `latest` 失败显示完整错误态（重试 / 返回主机列表）；刷新失败保留旧数据并在顶部显示可重试提示；仅 history 失败时在信号面板内联错误；`monitoring_unavailable`/`not_found`/`validation_error` 使用专用文案。
+- **样式**：`src/styles/monitor.css` 全部 `monitor-*` 前缀，复用 `--chart-*` 信号色、等宽读数与既有圆角/边线；无投影、无渐变；980px 断点堆叠、720px 收窄；亮色主题下信号色使用浅色主题的 chart token。
+- **限制（真实）**：无图表 tooltip/缩放/十字线、无进程历史或跳转、无 UI 触发采集；时间按浏览器本地时区显示；header 中的 60s 采样/1 年保留为文档默认值说明而非读取运行配置。
+
 ## Do's and Don'ts
 
 ### Do:
