@@ -295,8 +295,10 @@ Dunlin 的界面是一间安静的海岸观测站：深色的主机侧栏像夜�
 - **终端工作台**：顶端一行会话标签 + 新建按钮；下方 `.terminal-frame` 是带 12px 圆角与 1px 边框的墨色容器，内含接回提示条与终端输出，占满剩余高度；移动端在底部追加 Esc/Ctrl/Tab/方向键的按键条。
 - **内容页**：`view-toolbar`（标题 + 计数或筛选）在上，其下是两栏或单栏面板：Servers 为表格 + 右侧编辑表单（或上下堆叠），API keys 同样为列表 + 表单，Audit log 为筛选工具条 + 事件表 + 详情，Settings 为两列面板。
 - **Monitor**：`monitor-layout` 纵向排列：信号图面板（三条等宽行，共用底部时间轴，右侧为当前读数）— 底部 `monitor-bottom` 两栏（Top processes / Now 事实表）。
+- **认证流程（整屏）**：登录、首次初始化、TOTP、绑定、恢复码与主机指纹确认使用全屏布局，不显示应用侧栏与顶栏。桌面为 `minmax(280px, 340px) + minmax(0, 1fr)` 两栏：左侧 30/28/26 内边距的 Night Harbor 品牌栏（品牌标记、产品陈述、部署速览），右侧为安静的表单列；表单统一 `max-width: 480px`、垂直居中，`.flow-title` 22px、`.flow-lede` 13px（最多 56ch）。`820px` 以下品牌栏折叠为顶部横条（仅保留标记与字标）。
+- **会话面板与对话框**：会话列表为右侧抽屉（`min(440px, 94vw)`，面板底，左侧 1px 边线，头部 + 可滚动列表 + 底部说明）；关闭标签确认与破坏性确认为居中对话框（`min(500px, calc(100vw - 28px))`，12px 圆角，`--line-strong` 细边，`--panel` 底，头部标题 14px、说明 12px、底部右对齐操作）。两者都使用半透明墨色遮罩（约 52%），不加模糊或投影；后续正式实现需补焦点陷阱与 Escape 关闭。关闭标签对话框的两项选择是带单选按钮的 9px 圆角选项卡（选中用 `--accent` 边框 + `--accent-tint` 底），默认选中挂起。
 - **Density**：面板内 `padding: 12px 16px 14px`；表格单元格 `10px 16px`；控件高度 28–34px（分段控件 28px、按钮 32px、输入 34px）。间距以 2/4/6/8/10/12/14/16/22/28 为主，不出现随机值。
-- **Breakpoints**：`980px` 以下侧栏变为离屏抽屉（宽 `min(292px, 86vw)`，带遮罩，Escape/遮罩点击关闭），主区域单列；`720px` 以下顶部操作换行、监控面板取消固定高度、终端字号降到 12px；`640px` 以下表单网格变单列、筛选控件纵向堆叠、权限网格单列。移动端底部按键条在 `720px` 以下出现。
+- **Breakpoints**：`980px` 以下侧栏变为离屏抽屉（宽 `min(292px, 86vw)`，带遮罩，Escape/遮罩点击关闭），主区域单列；`820px` 以下认证流程品牌栏折叠为顶部横条；`720px` 以下顶部操作换行、监控面板取消固定高度、终端字号降到 12px；`640px` 以下表单网格变单列、筛选控件纵向堆叠、权限网格单列；`420px` 以下恢复码列表变单列。移动端底部按键条在 `720px` 以下出现。
 - **Content measure**：长说明文字 `max-width: 72ch`；终端按 `pre` 排版不折行（移动端可折行），不设阅读栏宽。
 
 ## Elevation & Depth
@@ -313,6 +315,7 @@ Dunlin 的界面是一间安静的海岸观测站：深色的主机侧栏像夜�
 - **缺口圆环（Notched Ring）**：Dunlin 的标志性形状——一个以 `stroke-dasharray` 留出约 24% 缺口的圆环加中心圆点。品牌字标前 28px、接回提示条中 15px、会话标签与"已接回"标签 13px。它只出现在品牌与"会话/连接状态"处，不用于普通装饰、图标或分隔。
 - **状态点**：6–7px 实心圆，在线用 `--success`，离线是空心描边；不叠加勾选符或数字。
 - **分段控件**：外框 3px 内边距 + 内层选中项用面板底色与 1px 内描边，构成"凹槽里嵌着小牌"的形态。
+- **空状态与错误状态**：使用虚线 1px `--line-strong` 边框 + 12px 圆角的容器（`min-height: 280px`），居中放置 42px 圆形图标底（`--accent-tint` 底 + `--accent` 图标）、14px 标题与 13px 说明（最多 56ch）、可选操作按钮；不使用插画填充。提醒条（`.notice`/`.flow-alert`）是 9px 圆角 + 1px 边框 + 对应语义色 10–14% tint，危险用 `--danger`，警告用 `--warn`。
 
 ## Components
 
@@ -334,6 +337,7 @@ Dunlin 的界面是一间安静的海岸观测站：深色的主机侧栏像夜�
 - **Style:** 胶囊（`rounded.pill`），高约 20px，padding 2px 7px，JetBrains Mono 11px 500，底色为对应语义色的 10–14% tint，文字为语义色本身。
 - **Variants:** `neutral`（panel-2 + text-3，用于 "This device"、"Disabled" 等非状态标签）；`success`（"Enabled"、在线）；`warn`（"Suspended"、需要注意）；`danger`/`failure`（失败、危险结果）。
 - **Status dot:** 6px 实心圆；在线 success、离线空心描边、运行中的会话可用缺口圆环的旋转/静态版本代替点（见会话标签）。
+- **空状态 / 错误标记：** 42px 圆形底（`--accent-tint`）内放 `--accent` 图标，用于无服务器、无 Key、筛选无结果、无会话、重连中等状态；危险/失败用 `--danger-tint` 与 `--danger`。状态文案必须给出恢复动作（例如 "Add server"、"Clear filters"、"Reconnect"）。
 
 ### Panels
 - **Shape:** 圆角 12px（`rounded.xl`），面板底 `--panel`，1px `--line` 边框，内边距 12px 16px 14px；无阴影。表格型主面板内嵌 `.table-scroll` 占据剩余高度，表头 sticky 且与面板同底。
@@ -350,18 +354,31 @@ Dunlin 的界面是一间安静的海岸观测站：深色的主机侧栏像夜�
 - 语气是陈述事实（离开了多久、恢复了什么），不使用"成功！"式欢呼；如会话是自动接回而非手动恢复，也不加额外提示音或彩带。
 
 ### [Signature] Monitor Signal Chart（潮汐记录）
-- 三条信号（CPU / 内存 / 网络）垂直堆叠，共用底部一条时间轴；每行右侧是当前读数（大号 mono 16px）与峰值/补充说明（mono 11px）；图表用 1px 网格线（`--line-soft`）与 1.6px 平滑曲线（Catmull-Rom 生成 path），曲线下方用 10% 同色面积填充。
+- 三条信号（CPU / 内存 / 网络）垂直堆叠，共用底部一条时间轴；每行右侧是当前读数（大号 mono 14px）与峰值/补充说明（mono 11px）；图表用 1px 网格线（`--line-soft`）与 1.6px 平滑曲线（Catmull-Rom 生成 path），曲线下方用 10% 同色面积填充。
 - 1h / 24h / 7d 分段切换只改变数据与轴标签，不改变面板结构；下方两张面板分别是 Top processes（名称 + 占比条 + CPU% + MEM）与 Now（Load、Disk、Disk I/O、Swap、Temp、Processes、Uptime、Last sample）的 2 列事实表。
+
+### [Signature] Auth Flow Screens（认证与主机指纹确认）
+- **布局：** 两栏整屏；左侧 Night Harbor 品牌栏含缺口圆环 + "dunlin" 字标、产品陈述、部署/访问/主机密钥三条速览与 "Synthetic demo" 标注；右侧表单列宽最多 480px，标题 22px、说明 13px、字段间距 14px。
+- **状态提示：** 输入错误、账号锁定、IP 限流、TOTP 尝试耗尽等使用 `--danger` 语义的内联提醒（`flow-alert`），文案必须包含原因与恢复指引（例如锁定后 15 分钟自动解除、需重新用密码登录获取新挑战）；TOTP 拒绝后保留表单可重试，尝试耗尽才隐藏表单并给 "Sign in again"。
+- **TOTP 绑定：** 左侧二维码（`qr-enroll.svg`，真实生成的静态图，来自合成 `otpauth://` URI）+ Setup key（等宽 12px、空格分组、复制按钮）+ otpauth URI 文本框 + 手动录入说明；下方是当前密码与 6 位确认码。恢复码页面把 10 个恢复码放进 2 列等宽列表（`< 420px` 时单列），明确标注"仅展示一次、Dunlin 只存哈希"，并给出 Copy all / Download 占位与确认按钮。
+- **主机指纹确认：** 首次连接页面显示 `host:port`、算法、SHA-256 指纹（等宽、分组）、公钥与 10 分钟有效期，行动是 `Trust key and connect` / `Cancel`，并说明信任前不会发送凭据。指纹不匹配页面（`hostkey-mismatch`）用 `--danger` 标题与提醒，不接受任何"信任"操作，固定值与观测值并列对照（左侧 trusted、右侧 untrusted，后者用 `--danger` 描边），并给出恢复路径（核对 → 在 Servers 中 Forget host key → 重新连接并确认新指纹）。
+
+### Overlays（抽屉与对话框）
+- **Drawer（会话列表）：** 右侧滑入；头部标题 + host 元信息 + 关闭按钮；会话卡片为 `--bg` 底 + 1px 边线的 9px 圆角块，含会话名（12.5px 500）、状态徽标（Running / Suspended / Ended）、元信息（等宽 11px）与操作行（Rename / Suspend / Restore / End / Remove，破坏性动作用危险色文字）；底部固定 "Clear ended" 与说明（不自动回收、重启不恢复）。
+- **Dialog（关闭标签确认）：** 标题 14px，正文说明选项对 SSH 会话的影响；选项卡 9px 圆角，选中态 `--accent` 边框 + `--accent-tint`；底部操作右对齐，Cancel 为次按钮、确认按钮用主按钮或危险样式；失败与危险说明放在正文或 `notice` 中。浮层不使用投影，只用 52% 墨色遮罩 + 1px 边框。
+- **Placement：** 需要中断或确认不可逆动作时才用对话框；简单状态切换与浏览详情用行内面板或抽屉。桌面抽屉宽最多 440px，不遮挡终端标签与主操作；移动端以遮罩 + Escape/遮罩点击关闭为基线。
 
 ### Tables（主机 / 主机密钥 / API keys / 审计 / 文件）
 - 表头 sticky、11px `--text-3` 600 字重；单元格 12.5px、行线 `--line-soft`、表头线 `--line`；行 hover 用 `--panel-2`；选中行整行 `--accent-tint`。
 - 数字/时间/地址列用 mono 11–12px 与 tabular numerals；操作列右对齐，图标按钮 26px、圆角 7px，仅 hover 时出现底或提升对比。
 - 文件名前 15px 图标：文件夹用 `--accent`，普通文件用 `--text-4`。
+- 文件浏览支持行复选框多选：选中行与表头复选框用 `--accent`，多选状态在工具栏显示计数与"下载为 zip"说明（多文件 zip 不可续传）。Files 视图中文件详情与 Transfers 作为右侧 440px 抽屉/面板切换；传输项显示名称、目标路径、进度条、状态徽标（Uploading / Paused / Failed / Interrupted）、字节/百分比与原因说明，操作按钮按状态给出（Pause / Cancel / Resume / Start again / Open folder / Remove）。
 
 ### Form / Edit Panels（Servers、API keys）
 - 面板标题 + 说明（`form-note`，最多 72ch）；字段网格 3 列（名称/分组/地址/端口/用户等），长字段跨 2 列；底部 `form-actions` 左右分区：左侧危险动作（Delete / Revoke），右侧 Cancel 与主操作。
 - 权限集（API key）用两列 checkbox 网格，名称为 12px `--text` 500，说明 11px `--text-3`；复选框用 `accent-color: var(--accent)`，行间 14px。
 - 密码/私钥/口令字段始终不显示已存值，只显示 "Replace" 入口与状态文字。
+- **主机密钥管理：** Servers 编辑表单中包含已固定主机密钥行（算法、SHA-256 指纹）与 `Forget host key` 危险动作；删除固定记录不会信任新密钥，用户仍需重新连接并确认。该入口是指纹不匹配时的正式恢复路径。
 
 ## Do's and Don'ts
 

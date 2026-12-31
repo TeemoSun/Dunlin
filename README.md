@@ -23,13 +23,13 @@ Dunlin 是一个面向个人 / 小型自托管场景的 Web 终端。核心理�
 | 后端：认证、SQLite、TOTP、审计、主机 / 凭据 / SSH 连接 | 已完成，见 [`backend/`](./backend/) |
 | 后端：终端会话保活 / WebSocket | 已完成，见 [`backend/API.md`](./backend/API.md) 的 5B 节 |
 | 后端：SFTP、监控采集、Agent API | SFTP 进行中；监控采集、Agent API 待开始 |
-| 前端：Tideline 界面 Demo 与设计系统 | 已有首版，见 [`design/demo/`](./design/demo/) 与 [`DESIGN.md`](./DESIGN.md)；认证 / 会话 / SFTP 流程界面在补 |
+| 前端：Tideline 界面 Demo 与设计系统 | 设计稿已完成，见 [`design/demo/`](./design/demo/) 与 [`DESIGN.md`](./DESIGN.md)；正式前端未开始 |
 | 前端：正式 React 实现 | 待开始（设计系统已就绪） |
 | Docker 镜像、Compose 与 GHCR 工作流 | 已提供（镜像当前只含 API，尚未内嵌前端；GHCR 尚未推送） |
 
 ## 界面 Demo
 
-前端目前有一个纯静态的 HTML/CSS/JS 风格 Demo，覆盖终端、文件、监控、服务器管理、API Key、审计日志、设置等界面。所有主机、指标和文件数据都是合成示例；部分表单与按钮仍是视觉占位。
+前端目前有一个纯静态的 HTML/CSS/JS 风格 Demo，覆盖终端、文件、监控、服务器管理、API Key、审计日志、设置，以及登录 / 初始化 / TOTP / 恢复码 / 主机指纹确认、会话列表与关闭确认、SFTP 文件详情与传输队列、空状态与错误状态。设计规范见 [`DESIGN.md`](./DESIGN.md)。所有主机、指标和文件数据都是合成示例；表单不真实提交，部分按钮仍是视觉占位。
 
 ```bash
 cd design/demo
