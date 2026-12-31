@@ -1,15 +1,17 @@
 # Dunlin 后端
 
 Dunlin 的 Go 后端：自托管、单管理员的 Web 终端服务端。本目录当前完成 **BT1（后端基础与认证）**、
-**BT2（主机、凭据与 SSH 连接）** 与 **BT3（终端会话保活与 WebSocket）**：SQLite 持久化与迁移、环境变量配置、
-HTTP 安全基线、单管理员账号与安全、TOTP + 恢复码、登录限流/临时锁定、活跃会话管理、审计日志；主机/分组/排序/
-颜色/图标/备注、每主机默认终端设置、AES-256-GCM 加密且只写不读回的凭据、known_hosts 首次确认与变更拒绝、
+**BT2（主机、凭据与 SSH 连接）**、**BT3（终端会话保活与 WebSocket）** 与 **BT4（SFTP 文件管理）**：SQLite 持久化与迁移、
+环境变量配置、HTTP 安全基线、单管理员账号与安全、TOTP + 恢复码、登录限流/临时锁定、活跃会话管理、审计日志；
+主机/分组/排序/颜色/图标/备注、每主机默认终端设置、AES-256-GCM 加密且只写不读回的凭据、known_hosts 首次确认与变更拒绝、
 在线状态/延迟探测；支持密码、私钥（含口令）、跳板机/ProxyJump、SOCKS5/HTTP 出站的统一 SSH 连接服务层；
-以及服务端持有的 SSH 终端会话（断开自动挂起、重连自动接回、手动挂起/恢复、回放 + VT 快照恢复画面、
-应用层心跳与 SSH keepalive、终端 resize、大输出背压、会话列表/重命名/结束/清理、优雅退出处理）与终端 WebSocket 协议。
+服务端持有的 SSH 终端会话（断开自动挂起、重连自动接回、手动挂起/恢复、回放 + VT 快照恢复画面、应用层心跳与 SSH keepalive、
+终端 resize、大输出背压、会话列表/重命名/结束/清理、优雅退出处理）与终端 WebSocket 协议；以及 SFTP 文件管理
+（目录浏览、流式上传、单文件 Range 断点续传下载、多选流式 zip、mkdir/rename/copy/move/delete/chmod、文本/图片/PDF 安全预览）
+与文件写操作审计。
 
-> 当前阶段尚未包含：前端静态资源嵌入、SFTP 接口、监控采集、API Key 与 Agent API、Docker/GHCR。
-> 接口与 WebSocket 协议清单见 [API.md](./API.md)（终端协议在 5B 节），未实现项见本文末尾。
+> 当前阶段尚未包含：前端静态资源嵌入、监控采集、API Key 与 Agent API、Docker/GHCR。
+> 接口与 WebSocket 协议清单见 [API.md](./API.md)（终端协议在 5B 节，SFTP 接口在 5C 节），未实现项见本文末尾。
 
 ## 目录结构
 
@@ -28,8 +30,9 @@ backend/
 │   ├── hoststore/              # hosts/host_groups/known_hosts 数据访问
 │   ├── httpapi/                # 路由、中间件、handler、JSON 响应
 │   ├── secretbox/              # AES-256-GCM 加密封装（TOTP secret、主机凭据）
+│   ├── sftp/                   # SFTP 文件管理：浏览/上传/下载/zip/操作/预览，大小与并发限制
 │   ├── sshconn/                # 统一 SSH 连接层：代理/跳板机/认证/主机密钥校验
-│   ├── sshtest/                # 仅供测试的进程内 SSH 服务器与 SOCKS5/HTTP 代理
+│   ├── sshtest/                # 仅供测试的进程内 SSH 服务器（含 SFTP 子系统）与 SOCKS5/HTTP 代理
 │   ├── store/                  # users/sessions/mfa_challenges/recovery_codes 数据访问
 │   ├── terminal/               # 服务端终端会话：SSH shell、VT 模拟器、回放、心跳/keepalive、WebSocket 协议
 │   ├── termstore/              # terminal_sessions 数据访问（只存元数据，不存输出/凭据）
@@ -111,6 +114,15 @@ CGO_ENABLED=0 go build -o ./bin/dunlin ./cmd/dunlin
 | `DUNLIN_TERMINAL_OUTPUT_BUFFER_BYTES` | `262144`（256 KiB） | 每个浏览器接入的待发送队列上限（1024–16 MiB）。队列写满时 SSH 读取被阻塞形成背压；持续写满超过 5 秒则丢弃该接入并挂起会话。 |
 | `DUNLIN_TERMINAL_SCROLLBACK_LINES` | `5000` | 服务端 VT 模拟器回滚行数上限（1–100000）。 |
 | `DUNLIN_TERMINAL_MAX_SESSIONS` | `16` | 同时存活的终端会话数上限（运行中 + 已挂起，1–1000）；达到上限时创建返回 `409 too_many_sessions`。已结束记录不计入。 |
+| `DUNLIN_SFTP_MAX_UPLOAD_BYTES` | `1073741824`（1 GiB） | 单个上传文件（一次上传请求）的字节上限（1024–1 TiB）；超出返回 `413 file_too_large`，临时文件被清理。 |
+| `DUNLIN_SFTP_MAX_DOWNLOAD_BYTES` | `1073741824`（1 GiB） | 单个下载文件与内联预览（图片/PDF）的字节上限（1024–1 TiB）；超出返回 `413 file_too_large`。 |
+| `DUNLIN_SFTP_ZIP_MAX_BYTES` | `1073741824`（1 GiB） | 一次流式 zip 的**总未压缩大小**上限（1024–1 TiB）；超出返回 `413 file_too_large`。 |
+| `DUNLIN_SFTP_ZIP_MAX_FILES` | `2000` | 一次流式 zip 的条目数上限（含目录，1–100000）；超出返回 `422 too_many_files`。 |
+| `DUNLIN_SFTP_LIST_MAX_ENTRIES` | `5000` | 单次目录列表返回的最大条目数（1–100000）；超出时 `truncated=true`（按名称排序取前 N 项）。 |
+| `DUNLIN_SFTP_PREVIEW_MAX_BYTES` | `262144`（256 KiB） | 文本预览最多读取并内联返回的字节数（1024–16 MiB）；超出时 `truncated=true`。 |
+| `DUNLIN_SFTP_MAX_CONCURRENT` | `8` | 同时进行的 SFTP 请求（所有操作）上限（1–64）；达到上限立即返回 `429 too_many_sftp_requests` + `Retry-After: 1`，服务端不排队。 |
+| `DUNLIN_SFTP_OP_TIMEOUT` | `30s` | 非传输 SFTP 操作（列表/预览/stat/mkdir/rename/move/chmod）的超时；与 `DUNLIN_SSH_CONNECT_TIMEOUT` 叠加。最大 24h。 |
+| `DUNLIN_SFTP_TRANSFER_TIMEOUT` | `30m` | 一次上传/下载/zip/复制/删除请求的总超时（含连接建立与流式传输）。最大 24h。超时或客户端断开都会关闭 SSH/SFTP 连接并取消请求。 |
 | `DUNLIN_LOGIN_MAX_ATTEMPTS` | `5` | 管理员连续密码失败达到该次数后临时锁定账号（1–1000）。 |
 | `DUNLIN_LOGIN_LOCK_DURATION` | `15m` | 账号锁定时长；同时作为密码失败计数的时间窗口。 |
 | `DUNLIN_LOGIN_IP_MAX_FAILURES` | `20` | 同一客户端 IP 的失败凭证校验次数上限（覆盖密码登录、TOTP/恢复码、当前密码重认证），达到后临时封禁该 IP。 |
@@ -329,6 +341,77 @@ MFA challenge 5 分钟有效、最多 5 次尝试；恢复码 10 个；请求体
   每个接入最多约 256 KiB 发送队列（外加接入瞬间的回放/快照副本，接入完成后释放）。会话元数据入库，与终端输出无关。
 - 回放/队列/回滚均可通过 `DUNLIN_TERMINAL_*` 调小以适配低内存环境；未做 J14 基准测量（见尚未实现）。
 
+## SFTP 文件管理（BT4）
+
+接口细节（对象字段、请求/响应、错误码、Range、zip、预览安全）见 [API.md 5C 节](./API.md)；这里记录实现结构、资源与安全决定。
+代码在 `internal/sftp`（业务逻辑）、`internal/httpapi/handlers_sftp.go`（HTTP 层）与 `internal/sshtest`（测试用 SFTP 子系统）。
+
+### 连接与错误
+
+- 每个 SFTP 请求都调用 `hosts.DialHost` 建立**独立的 SSH 连接**：解密凭据、代理、跳板机、**逐跳 known_hosts 校验**与
+  连接测试/终端完全同一条路径；没有任何自行 `ssh.Dial` 的代码。请求结束（包括取消/超时）立即关闭 SFTP 子系统与 SSH 连接
+  （含跳板机链），不保留长连接池。
+- 主机/连接错误直接映射为与终端一致的结果码：`host_key_unverified`（附 `host_key` 与 `pending_token`，仍需
+  `POST /known-hosts/trust` 确认）、`host_key_mismatch`（附 `host_key` 与 `expected`，不签 token）、`credential_missing`、
+  `credential_unreadable`、`private_key_invalid`、`private_key_passphrase_required`、`auth_failed`、`connection_failed`。
+  远端 SFTP 状态码映射为 `no_such_file` / `permission_denied` / `file_exists` / `is_directory` / `not_directory` /
+  `directory_not_empty` / `not_supported` / `remote_failure`。`internal/sftp` 不记录文件内容，错误消息不含凭据或密码。
+- 路径只作为 SFTP 协议字符串发给目标服务器，Dunlin 不在本机打开它们；不做沙箱/权限分级（F13 不做）。路径中的控制字符
+  与非法 UTF-8、超长路径在连接前拒绝；响应头（`Content-Disposition`）由 `mime.FormatMediaType` 生成，防止 CR/LF 注入。
+
+### 流式、内存与限制（F2/F3/F8）
+
+- **上传**：raw body → 32 KiB 固定缓冲 → 目标目录下隐藏临时文件 `.dunlin-upload-<随机>.part` → 成功后改名到目标；
+  失败/超时/取消都会删除临时文件（取消后原连接已关闭，会在 15s 内重新通过 `DialHost` 清理一次，尽力而为）。
+  不缓冲整个文件；`overwrite=true` 依赖服务器的 `posix-rename@openssh.com` 原子替换，否则返回 `not_supported`（不先删旧文件）。
+- **下载**：打开 SFTP 文件后按 32 KiB 缓冲流式写出；`Range` 在服务端用 `Seek` 定位后只读所需区间，不整文件驻留内存；
+  `ETag` = 大小 + 修改时间，`If-Range` 仅精确匹配时应用 Range。多范围不支持（416）。
+- **zip**：在响应写出过程中即时生成，不落盘、无临时文件、无整包内存；先遍历并检查条目数/总大小，再流式写入；
+  `Content-Length` 不发（chunked），压缩流不可续传、无 `transfer id`，文档明确“不可恢复，只能重来”。
+  条目名只取所选路径基名与相对子路径，绝不绝对路径/`..`/空分量/反斜杠，防御 zip slip。
+- **并发与超时**：进程内信号量把同时 SFTP 请求限制为 `DUNLIN_SFTP_MAX_CONCURRENT`（默认 8），超限直接
+  `429 too_many_sftp_requests`（`Retry-After: 1`），**不排队**；浏览器传输队列据此决定并发与重试。非传输操作
+  `DUNLIN_SFTP_OP_TIMEOUT`（默认 30s），传输 `DUNLIN_SFTP_TRANSFER_TIMEOUT`（默认 30m）。HTTP 层为流式响应延长
+  `ResponseController` 的连接读写期限（生产 `http.Server` 的 30s/60s 默认值不足以覆盖大文件）；超时后取消上下文并关闭连接，
+  阻塞中的 SFTP I/O 随之中断。
+- **取消**：浏览器中止请求 → 请求 context 取消 → `context.AfterFunc` 关闭 SSH 连接 → 服务端循环退出并释放并发槽；
+  上传清理临时文件（见上）。**重试**：客户端重新发请求；单文件下载可用 Range 续传，zip 不可续传，上传从头开始。
+- **为什么不设服务端任务队列**：传输是字节流；服务端保持无状态后无需持久化任务、无需跨重启恢复，也没有后台重试/定时调度
+  （未批准功能）。队列、进度、暂停/取消/重试由前端基于上述能力实现；服务端的可观察信号是字节流、`429` 背压与 Range/ETag。
+- **限制默认值**：上传/下载/zip 总大小 1 GiB、zip 条目 2000、列表 5000 项、文本预览 256 KiB、并发 8、操作 30s、传输 30m。
+  全部为 `DUNLIN_SFTP_*`，低内存/小带宽部署可调小（测试通过注入小限制验证 413/422/截断/429）。
+
+### 预览安全（F6）
+
+- `GET .../preview` 返回 JSON 清单：文本内容内联为 JSON 字符串（最多 `DUNLIN_SFTP_PREVIEW_MAX_BYTES`，超出
+  `truncated=true` 并截在 UTF-8 字符边界）；图片/PDF 只返回 `content_url`；二进制/未知为 `previewable=false, reason`。
+- **HTML/SVG/XML 等主动内容永远按文本处理**（`text/plain` 语义或 JSON 字符串），不会被当作同源页面执行。
+- `GET .../preview/content` 只服务安全光栅图片（png/jpeg/gif/webp/bmp/ico/avif）与 PDF：明确白名单 MIME、
+  `Content-Disposition: inline`（安全转义）、`X-Content-Type-Options: nosniff`、并覆盖 CSP 为
+  `default-src 'none'; sandbox`。SVG 走文本而非图片端点；其它类型 422 `not_previewable`。
+- 预览不写审计（只读、频繁）；响应不缓存（`Cache-Control: no-store` 全局头）。
+
+### 目录操作（F4）
+
+- `mkdir`（单层）、`rename`（同目录新名字）、`copy`（文件/符号链接；目录需 `recursive=true`，流式复制、重建符号链接、
+  保留权限，失败尽力回滚未完成目标）、`move`（SFTP rename；跨文件系统失败需 copy+delete）、`delete`（按序、非原子；
+  目录递归需 `recursive=true`；根目录永远拒绝；同请求不能含父子路径）、`chmod`（仅 `0000`–`0777`，拒绝 setuid/setgid/sticky）。
+  目标已存在一律不覆盖（`409 file_exists`）；根目录的 rename/move/copy/delete/chmod 均拒绝（`400 path_not_allowed`）。
+  每个写操作成功后写审计（`sftp.mkdir/rename/copy/move/delete/chmod/upload`），`details` 不含文件内容。
+- 目录列表按名称排序、限制条目数并支持 `truncated`；名称含控制字符/非法 UTF-8 的远端条目在列表中跳过（API 无法安全寻址）。
+
+### 新增依赖与内存
+
+| 依赖 | 许可证 | 用途 / 理由 |
+| --- | --- | --- |
+| `github.com/pkg/sftp v1.13.13` | BSD-2-Clause | 标准 SFTP v3 客户端与测试用服务端（`sftp.NewServer`）：流式读写、Range `Seek`、`RemoveAll`、`posix-rename` 扩展、目录列举、`Chmod`、符号链接；纯 Go、无 CGO，维护活跃（v1.13.13，2026-11 发布），模块 `go 1.25`。测试侧只在 `internal/sshtest` 使用其服务端，生产二进制只链接客户端代码。 |
+| `github.com/kr/fs v0.1.0`（间接） | BSD-3-Clause（Go 作者版权） | `pkg/sftp` 的 `Walk` 辅助依赖；不直接使用，体积极小。 |
+
+- 内存：每个请求固定约 32 KiB 复制缓冲 + SFTP 协议包缓冲（`pkg/sftp` 内部默认 32 KiB 包/少量并发槽）；无整文件/整包缓冲、
+  无任务表、无持久化传输状态。并发请求数上限默认 8，因此峰值内存与连接数有界；zip 额外只保留条目元数据（受 `ZIP_MAX_FILES` 限制）。
+- 测试用 SFTP 服务端复用现有 `sshtest` 的 SSH 服务器与认证/主机密钥路径（`ServerOptions.SFTPRoot`），在临时目录上运行，
+  不放宽生产代码的 known_hosts 校验。
+
 ## 安全设计
 
 ### 密码与账号
@@ -409,14 +492,17 @@ MFA challenge 5 分钟有效、最多 5 次尝试；恢复码 10 个；请求体
   `auth.totp.setup`、`auth.totp.enable`、`auth.totp.disable`、`session.revoked`；
   主机相关：`host.created`、`host.updated`、`host.deleted`、`host.credential.updated`、
   `host.credential.removed`、`host.proxy_credential.updated`、`host.proxy_credential.removed`、
-  `host_group.created`、`host_group.updated`、`host_group.deleted`、`known_host.trusted`、`known_host.removed`。
+  `host_group.created`、`host_group.updated`、`host_group.deleted`、`known_host.trusted`、`known_host.removed`；
+  SFTP 文件写操作：`sftp.mkdir`、`sftp.rename`、`sftp.copy`、`sftp.move`、`sftp.delete`、`sftp.chmod`、`sftp.upload`（均为成功时记录；
+  列表/下载/预览不写审计，见“SFTP 文件管理”节）。
   `outcome` 为 `success` 或 `failure`；认证失败记录尽量带上无敏感信息的 `details.reason`
   （`invalid_credentials`、`invalid_code`、`invalid_current_password`、`invalid_password`、
   `setup_token_required`、`invalid_setup_token`）。
 - 详情字段只有：原因、阶段、方法、恢复码剩余数、撤销会话数、是否当前会话、是否触发锁定、
   尝试次数耗尽标记；主机/分组名称、`auth_type` 与凭据存在布尔值、`proxy_type`、`host_key` 与
-  `fingerprint_sha256`、是否新建等。**绝不写入**密码、TOTP secret、恢复码、会话令牌、CSRF token、
-  主机密码/私钥/口令/代理密码或 pending token。
+  `fingerprint_sha256`、是否新建等；SFTP 的 `host_id`/`host_name`/路径/来源/目标、`mode`、`size`、`recursive`、
+  `overwritten`、`path_count` 等。**绝不写入**密码、TOTP secret、恢复码、会话令牌、CSRF token、
+  主机密码/私钥/口令/代理密码、pending token 或文件内容。
 - `actor_username` 在失败登录时记录尝试的用户名（截断到 128 字符）；`actor_user_id` 仅在用户存在时填写。
 - 审计写入是“尽力而为”：写入失败会记录结构化错误日志，但不会回滚已完成的认证动作（登录、改密等）。
 - 尚未实现：审计日志保留期/清理、导出/SIEM（E21 不在本期范围）、按时间范围查询（当前支持 `limit`、
@@ -520,6 +606,18 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
 - `go test -race ./internal/terminal/ ./internal/app/ -run 'TestTerminal|TestSnap|TestReplay|TestOutQueue|TestBuildInitial|TestNormalize|TestViewFrom'`
   覆盖终端并发路径（会话锁、发送队列、心跳/keepalive、WebSocket 读写协程）；受 2 核测试机资源限制，`-race` 仅用于
   关键并发/协议路径，不默认全量运行。
+- SFTP 测试（`internal/app/sftp_test.go`）通过真实 HTTP + 真实 SQLite + 进程内 SSH/SFTP 服务器（根为临时目录）覆盖：
+  目录列表（名称/类型/大小/权限/时间）、上传（raw body、覆盖、临时文件清理、大小上限、审计）、单文件下载（全文、
+  `Range` 206/后缀/越界/多范围 416、`Content-Range`、`ETag`/`Accept-Ranges`、目录拒绝）、流式 zip（多选、目录递归、
+  相对条目名、无 `Content-Length`、文件数/总大小上限、根/重叠选择拒绝）、mkdir/rename/copy/move/delete/chmod（含
+  `file_exists`/`recursive_required`/`no_such_file`/权限拒绝/根目录拒绝）、预览（文本内联与截断、HTML/SVG 仅文本、
+  二进制不可预览、图片/PDF 的 sandbox CSP 与白名单 MIME、内容端点拒绝主动内容）、未认证/CSRF/跨源、主机不存在、
+  `host_key_unverified`（含 pending token，可用 trust 完成）、`host_key_mismatch`（含 expected、无 token）、
+  `credential_missing`、`auth_failed`、远端 `permission_denied`、大小/并发限制与 429 背压、取消上传后无残留文件且
+  并发槽释放、日志不出现文件内容或主机密码。`internal/sftp` 单测覆盖路径规范化、名称/模式/zip 条目名校验、
+  Range 解析、安全 `Content-Disposition`、并发限制器与 UTF-8 截断。`internal/sshtest` 增加进程内 SFTP 子系统
+  （`ServerOptions.SFTPRoot`），复用现有 SSH 认证/主机密钥路径。
+- SFTP 关键并发路径：`go test -race ./internal/sftp ./internal/app -run 'TestSFTP'`（已验证通过）。
 
 ## 关键决策记录
 
@@ -547,7 +645,10 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
 | 错误响应 | 稳定 `error.code` + 英文 `message`；内部错误统一 500 不泄露细节 | 前端可按 code 做 i18n；不暴露内部状态 |
 | 请求体 | 仅 JSON、1 MiB 上限、拒绝未知字段与尾随数据、要求 `Content-Type: application/json` | 减少解析歧义与 DoS 面；表单 CSRF 无法直接命中 JSON 接口 |
 | 日志 | `slog` JSON 到 stdout；不记录 body/headers/cookie/query | 结构化、可被采集；隐私与秘密安全 |
-| 依赖范围 | `modernc.org/sqlite`、`golang.org/x/crypto`、`charm.land/cvt`、`github.com/coder/websocket`（及其小体积传递依赖） | 最小可行依赖面；均为宽松许可（MIT/ISC/BSD/Apache 类，待 M5 复核） |
+| 依赖范围 | `modernc.org/sqlite`、`golang.org/x/crypto`、`charm.land/cvt`、`github.com/coder/websocket`、`github.com/pkg/sftp`（及其小体积传递依赖） | 最小可行依赖面；均为宽松许可（MIT/ISC/BSD/Apache 类，待 M5 复核） |
+| SFTP 客户端/测试服务端 | `github.com/pkg/sftp v1.13.13`（BSD-2-Clause，间接依赖 `github.com/kr/fs` BSD-3-Clause） | 纯 Go 的标准 SFTP v3 实现，支持流式、Range `Seek`、`posix-rename`；不引入第二套 SSH/SFTP 协议栈。测试服务端复用同一库，生产只链接客户端 |
+| SFTP 传输模型 | 客户端驱动：每个请求一条 SSH/SFTP 连接，流式 HTTP；无服务端任务队列 | 无状态、无跨重启恢复、无后台重试/调度（未批准）；取消=断开，重试=重新请求，进度由浏览器观察；服务端只提供并发背压与 Range/ETag |
+| SFTP 上传原子性 | 临时文件 + 成功后 rename；覆盖需 `posix-rename@openssh.com` | 取消/失败不破坏已有文件、不留半成品；不支持原子覆盖的服务器明确拒绝而不是先删旧文件 |
 | 终端 VT 模拟器 | `charm.land/cvt v1.1.0`（MIT） | 纯 Go；解析 ANSI/宽字符/备用屏幕/标题，可渲染带样式快照；是 deprecated 的 `charmbracelet/x/vt` 官方后继；不用 tmux（B12 不做） |
 | 终端 WebSocket 库 | `github.com/coder/websocket v1.8.17`（ISC） | 轻量、活跃维护、支持 Hijack 与并发写/关闭码；配合现有 `statusWriter` 的 `Hijack`/`Unwrap` |
 | 会话状态与持久化 | `running` / `suspended` / `ended` + `attached`；SQLite 只存元数据；启动时活动行改为 `ended/server_restart` | 浏览器只是窗口；输出/回放/VT 仅存在于内存；重启不恢复（B12），旧记录可查可清理（B11 不自动回收） |
@@ -559,10 +660,11 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
 | 会话清理 | 不自动回收；`DELETE` 只允许删除已结束记录，运行中/已挂起需先 `/end` | B11 明确不自动回收；避免误删仍在运行的 shell |
 | 优雅退出 | 并行执行 `srv.Shutdown` 与终端管理器结束全部会话（`server_shutdown`、`4004`、审计），再关库 | 被 hijack 的 WebSocket 不受 `http.Server.Shutdown` 管理，必须显式关闭；共享 `DUNLIN_SHUTDOWN_TIMEOUT` |
 
-## 尚未实现 / 已知限制（截至 BT3）
+## 尚未实现 / 已知限制（截至 BT4）
 
 - 前端嵌入与静态资源服务：`/` 目前返回 JSON `404 not_found`；`CSP` 已为新前端预留，但 `style-src` 可能需要复核。
-- SFTP、监控采集、API Key/Agent API 等：尚未实现；后续模块必须复用 SSH 连接层（`DialHost`/`DialQuick`）。
+- 监控采集、API Key/Agent API 等：尚未实现；后续模块必须复用 SSH 连接层（`DialHost`/`DialQuick`）。
+- SFTP（BT4）已知限制见本节末尾的 SFTP 条目。
 - 终端目前只支持**已保存主机**（`host_id`）；终端快速连接（不保存主机，A15 的终端形态）尚未接入。创建会话时若主机密钥
   未信任或指纹变化，返回 `409 host_key_unverified` / `409 host_key_mismatch`（不返回 pending token，需先走
   `POST /hosts/{id}/test` + `trust` 流程）。
@@ -595,6 +697,38 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
 - 内存目标（J14）与基准测试尚未做；终端会话的每会话内存（VT + 回滚 + 回放 + 发送队列）与多会话并发待 M5 测量；
   回放/队列/回滚/最大会话数可通过 `DUNLIN_TERMINAL_*` 调小。
 - 跨平台构建不做（J19）；Docker/GHCR 流水线留给后续任务。
+
+### SFTP（BT4）已知限制
+
+- **没有服务端传输队列/进度接口**：队列、进度、暂停/重试都在浏览器；服务端只提供字节流、取消、429 背压与 Range/ETag。
+  不持久化传输、不跨重启恢复、无后台/定时重试（均未批准）。断线后单文件下载可 Range 续传，zip 不可续传（文档已写明），
+  上传重试从头开始。
+- **上传一次一个文件**：多文件/文件夹由前端递归枚举并逐个请求（文件夹先 mkdir）；不接收 multipart 批量上传。没有服务端
+  断点续传或远程临时文件恢复；取消清理依赖重新连接（15s 内），若目标主机在取消瞬间不可达，极端情况下可能残留
+  `.dunlin-upload-*.part` 隐藏文件（需手动清理）。
+- **覆盖上传**需要服务器支持 `posix-rename@openssh.com` 才允许；否则返回 `422 not_supported`（不会先删旧文件再传）。
+- **单文件下载与预览**受 `DUNLIN_SFTP_MAX_DOWNLOAD_BYTES` 限制（默认 1 GiB）；更大的文件目前无法通过 API 下载。
+  zip 的总未压缩大小默认 1 GiB、条目 2000。列表最多返回 5000 项（`truncated`）。文本预览最多 256 KiB（截断）。
+- **Range** 仅支持单个范围（多范围 416）；`If-Range` 只接受强 ETag 精确匹配（大小+秒级修改时间）。秒级 mtime 的文件在
+  同一秒内变更且大小不变时 ETag 不会变化，属已知粒度限制。
+- **响应头发出后的远端失败**无法转为 JSON 错误，客户端会看到截断的下载/zip/预览；需重试/续传。zip 中途失败无
+  Content-Length，zip 读取器可检测损坏；图片/PDF 可能显示为不完整。
+- **符号链接**在列表/下载/预览中跟随目标（目标服务器权限），rename/delete 作用于链接，copy/zip 保存链接文本而非目标内容。
+  特殊文件（设备/套接字/FIFO）在 zip 中被跳过，在列表中显示为 `other`。
+- **权限只支持 0000–0777**（chmod 拒绝 setuid/setgid/sticky）；列表的 `mode` 只展示权限位，不展示特殊位。
+- **mutating 操作非原子**：多路径 delete、递归 copy、递归 delete 中途失败会留下部分结果（copy 会尽力回滚本次新建的目标）；
+  SFTP 协议本身没有事务。`move` 依赖 SFTP rename，跨文件系统会失败，需要 copy+delete。
+- **路径不做沙箱**（F13 不做）：任何 SSH 账号能访问的绝对路径都可读写，这是有意设计；根目录只能浏览，不能
+  rename/move/copy/delete/chmod/zip/下载/上传。zip/上传等禁止根目录作为目标，防止误操作。
+- **每个 SFTP 请求新建 SSH 连接**（无连接池）：延迟比复用高，但避免跨请求共享 SSH 状态；高并发受 `DUNLIN_SFTP_MAX_CONCURRENT`
+  限制，服务端不排队，超限返回 429。
+- **预览**只支持光栅图片白名单、PDF 与文本；其它类型 `not_previewable`。SVG 只作文本展示，不渲染为图片。PDF 内联依赖
+  浏览器内置查看器（响应已带 sandbox CSP）；不做服务端渲染、缩略图或 Office 预览（F6 范围之外）。
+- **审计**只记录写操作，不记录下载/预览/列表；因此无法从审计回溯读取行为（如需可见通过访问日志的路径与状态观察，
+  但日志不含查询串，只含路径）。文件内容/哈希不写入审计或日志。
+- **没有文件搜索/在线编辑/收藏/最近路径/服务端互传/分享/FTP/WebDAV/SMB/拖拽到终端/权限分级**（F5/F7/F9–F13 明确不做）。
+- 测试用 `sshtest` SFTP 服务端直接以本地临时目录为根，**不是 chroot**（绝对路径会解析到真实文件系统）；测试只使用临时
+  目录下路径。生产 SFTP 由目标主机提供，不受此影响。
 
 ## 相关文档
 

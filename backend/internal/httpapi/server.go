@@ -15,6 +15,7 @@ import (
 	"github.com/teemosun/dunlin/backend/internal/audit"
 	"github.com/teemosun/dunlin/backend/internal/auth"
 	"github.com/teemosun/dunlin/backend/internal/hosts"
+	"github.com/teemosun/dunlin/backend/internal/sftp"
 	"github.com/teemosun/dunlin/backend/internal/terminal"
 )
 
@@ -29,7 +30,9 @@ type Options struct {
 	Hosts *hosts.Service
 	// Terminal manages server-held terminal sessions and their WebSockets.
 	Terminal *terminal.Manager
-	Logger   *slog.Logger
+	// SFTP implements the SFTP file-management endpoints.
+	SFTP   *sftp.Service
+	Logger *slog.Logger
 
 	// PublicURL is the canonical browser-facing origin (https://host[:port]).
 	// Empty means "derive the expected origin from each request".
@@ -49,6 +52,7 @@ type Server struct {
 	audit          *audit.Service
 	hosts          *hosts.Service
 	terminal       *terminal.Manager
+	sftp           *sftp.Service
 	log            *slog.Logger
 	publicURL      string
 	publicScheme   string
@@ -90,6 +94,7 @@ func New(opts Options) (*Server, error) {
 		audit:          opts.Audit,
 		hosts:          opts.Hosts,
 		terminal:       opts.Terminal,
+		sftp:           opts.SFTP,
 		log:            logger,
 		publicURL:      publicURL,
 		publicScheme:   publicScheme,
@@ -155,6 +160,21 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/terminal/sessions/{id}/resume", s.requireAuth(s.handleResumeTerminalSession))
 	m.HandleFunc("POST /api/v1/terminal/sessions/{id}/end", s.requireAuth(s.handleEndTerminalSession))
 	m.HandleFunc("GET /api/v1/terminal/sessions/{id}/ws", s.requireAuth(s.handleTerminalWS))
+
+	m.HandleFunc("GET /api/v1/sftp/hosts/{host}/list", s.requireAuth(s.handleSFTPList))
+	m.HandleFunc("POST /api/v1/sftp/hosts/{host}/mkdir", s.requireAuth(s.handleSFTPMkdir))
+	m.HandleFunc("POST /api/v1/sftp/hosts/{host}/rename", s.requireAuth(s.handleSFTPRename))
+	m.HandleFunc("POST /api/v1/sftp/hosts/{host}/copy", s.requireAuth(s.handleSFTPCopy))
+	m.HandleFunc("POST /api/v1/sftp/hosts/{host}/move", s.requireAuth(s.handleSFTPMove))
+	m.HandleFunc("POST /api/v1/sftp/hosts/{host}/delete", s.requireAuth(s.handleSFTPDelete))
+	m.HandleFunc("POST /api/v1/sftp/hosts/{host}/chmod", s.requireAuth(s.handleSFTPChmod))
+	m.HandleFunc("POST /api/v1/sftp/hosts/{host}/upload", s.requireAuth(s.handleSFTPUpload))
+	m.HandleFunc("GET /api/v1/sftp/hosts/{host}/download", s.requireAuth(s.handleSFTPDownload))
+	m.HandleFunc("HEAD /api/v1/sftp/hosts/{host}/download", s.requireAuth(s.handleSFTPDownload))
+	m.HandleFunc("POST /api/v1/sftp/hosts/{host}/download/zip", s.requireAuth(s.handleSFTPDownloadZip))
+	m.HandleFunc("GET /api/v1/sftp/hosts/{host}/preview", s.requireAuth(s.handleSFTPPreview))
+	m.HandleFunc("GET /api/v1/sftp/hosts/{host}/preview/content", s.requireAuth(s.handleSFTPPreviewContent))
+	m.HandleFunc("HEAD /api/v1/sftp/hosts/{host}/preview/content", s.requireAuth(s.handleSFTPPreviewContent))
 
 	// API-only for now: the embedded SPA will replace this fallback in a
 	// later milestone.

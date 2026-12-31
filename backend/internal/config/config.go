@@ -100,6 +100,28 @@ type Config struct {
 	// terminal sessions. Ended sessions are records only and do not count.
 	TerminalMaxSessions int
 
+	// SFTP file-management settings.
+
+	// SFTPMaxUploadBytes bounds one uploaded file (and one upload request).
+	SFTPMaxUploadBytes int64
+	// SFTPMaxDownloadBytes bounds one downloaded file, including previews.
+	SFTPMaxDownloadBytes int64
+	// SFTPZipMaxBytes bounds the total uncompressed size of a zip download.
+	SFTPZipMaxBytes int64
+	// SFTPZipMaxFiles bounds the number of entries in a zip download.
+	SFTPZipMaxFiles int
+	// SFTPListMaxEntries bounds how many directory entries one listing returns.
+	SFTPListMaxEntries int
+	// SFTPPreviewMaxBytes bounds the inline text read for a preview.
+	SFTPPreviewMaxBytes int64
+	// SFTPMaxConcurrent bounds simultaneous SFTP requests; excess requests get
+	// a retryable 429 instead of queuing on the server.
+	SFTPMaxConcurrent int
+	// SFTPOpTimeout bounds non-transfer SFTP operations (list/stat/mkdir/...).
+	SFTPOpTimeout time.Duration
+	// SFTPTransferTimeout bounds one upload, download, zip or copy request.
+	SFTPTransferTimeout time.Duration
+
 	Argon2 Argon2Params
 }
 
@@ -134,6 +156,15 @@ func Default() Config {
 		TerminalOutputBufferBytes:    256 << 10,
 		TerminalScrollbackLines:      5000,
 		TerminalMaxSessions:          16,
+		SFTPMaxUploadBytes:           1 << 30,
+		SFTPMaxDownloadBytes:         1 << 30,
+		SFTPZipMaxBytes:              1 << 30,
+		SFTPZipMaxFiles:              2000,
+		SFTPListMaxEntries:           5000,
+		SFTPPreviewMaxBytes:          256 << 10,
+		SFTPMaxConcurrent:            8,
+		SFTPOpTimeout:                30 * time.Second,
+		SFTPTransferTimeout:          30 * time.Minute,
 		Argon2: Argon2Params{
 			MemoryKiB:   64 * 1024,
 			Iterations:  3,
@@ -244,6 +275,8 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		{"TERMINAL_HEARTBEAT_TIMEOUT", &cfg.TerminalHeartbeatTimeout},
 		{"TERMINAL_SSH_KEEPALIVE_INTERVAL", &cfg.TerminalSSHKeepaliveInterval},
 		{"TERMINAL_SSH_KEEPALIVE_TIMEOUT", &cfg.TerminalSSHKeepaliveTimeout},
+		{"SFTP_OP_TIMEOUT", &cfg.SFTPOpTimeout},
+		{"SFTP_TRANSFER_TIMEOUT", &cfg.SFTPTransferTimeout},
 	} {
 		if v, ok := get(d.name); ok {
 			parsed, err := time.ParseDuration(strings.TrimSpace(v))
@@ -252,6 +285,9 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 			}
 			if parsed <= 0 {
 				return cfg, fmt.Errorf("DUNLIN_%s must be greater than zero", d.name)
+			}
+			if strings.HasPrefix(d.name, "SFTP_") && parsed > 24*time.Hour {
+				return cfg, fmt.Errorf("DUNLIN_%s must be at most 24h", d.name)
 			}
 			*d.dst = parsed
 		}
@@ -292,6 +328,9 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		{"TERMINAL_OUTPUT_BUFFER_BYTES", &cfg.TerminalOutputBufferBytes, 1024, 16 << 20},
 		{"TERMINAL_SCROLLBACK_LINES", &cfg.TerminalScrollbackLines, 1, 100000},
 		{"TERMINAL_MAX_SESSIONS", &cfg.TerminalMaxSessions, 1, 1000},
+		{"SFTP_ZIP_MAX_FILES", &cfg.SFTPZipMaxFiles, 1, 100000},
+		{"SFTP_LIST_MAX_ENTRIES", &cfg.SFTPListMaxEntries, 1, 100000},
+		{"SFTP_MAX_CONCURRENT", &cfg.SFTPMaxConcurrent, 1, 64},
 	} {
 		if v, ok := get(n.name); ok {
 			parsed, err := strconv.Atoi(strings.TrimSpace(v))
@@ -302,6 +341,25 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		}
 	}
 
+	for _, n := range []struct {
+		name string
+		dst  *int64
+		min  int64
+		max  int64
+	}{
+		{"SFTP_MAX_UPLOAD_BYTES", &cfg.SFTPMaxUploadBytes, 1024, 1 << 40},
+		{"SFTP_MAX_DOWNLOAD_BYTES", &cfg.SFTPMaxDownloadBytes, 1024, 1 << 40},
+		{"SFTP_ZIP_MAX_BYTES", &cfg.SFTPZipMaxBytes, 1024, 1 << 40},
+		{"SFTP_PREVIEW_MAX_BYTES", &cfg.SFTPPreviewMaxBytes, 1024, 16 << 20},
+	} {
+		if v, ok := get(n.name); ok {
+			parsed, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil || parsed < n.min || parsed > n.max {
+				return cfg, fmt.Errorf("DUNLIN_%s must be an integer between %d and %d", n.name, n.min, n.max)
+			}
+			*n.dst = parsed
+		}
+	}
 	for _, n := range []struct {
 		name string
 		dst  *uint32

@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	pkgsftp "github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -41,6 +42,12 @@ type ServerOptions struct {
 	// requests. When nil, shell input is drained and discarded (the behavior
 	// used by connection tests).
 	ShellHandler func(*Shell)
+	// SFTPRoot, when set, serves the "sftp" subsystem with pkg/sftp's server,
+	// using this local directory as the working directory for relative paths.
+	// Absolute paths are still resolved against the real filesystem, exactly
+	// like a real SFTP server, so tests should keep their paths under a
+	// temporary directory.
+	SFTPRoot string
 }
 
 // Shell is a server-side shell handed to ServerOptions.ShellHandler.
@@ -75,6 +82,7 @@ type Server struct {
 	ln           net.Listener
 	config       *ssh.ServerConfig
 	shellHandler func(*Shell)
+	sftpRoot     string
 	hostKey      ssh.PublicKey
 	version      []byte
 	mu           sync.Mutex
@@ -140,6 +148,7 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		version:      []byte(version),
 		conns:        make(map[net.Conn]struct{}),
 		shellHandler: opts.ShellHandler,
+		sftpRoot:     opts.SFTPRoot,
 	}
 	go s.acceptLoop()
 	return s, nil
@@ -295,16 +304,28 @@ func (s *Server) Keepalives() int64 { return s.keepalives.Load() }
 
 func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 	defer ch.Close()
-	if s.shellHandler == nil {
-		go io.Copy(io.Discard, ch)
-	}
 	shellStarted := false
 	for req := range reqs {
 		switch req.Type {
 		case "subsystem":
 			var payload struct{ Name string }
 			ok := ssh.Unmarshal(req.Payload, &payload) == nil && payload.Name == "sftp"
+			if ok && s.sftpRoot != "" {
+				_ = req.Reply(true, nil)
+				server, err := pkgsftp.NewServer(ch, pkgsftp.WithServerWorkingDirectory(s.sftpRoot))
+				if err != nil {
+					return
+				}
+				_ = server.Serve()
+				return
+			}
 			_ = req.Reply(ok, nil)
+			if ok && s.shellHandler == nil {
+				// The subsystem is accepted but not served: drain its data so
+				// the channel does not fill up (connection tests only check
+				// that the subsystem request succeeds).
+				go io.Copy(io.Discard, ch)
+			}
 		case "env", "pty-req", "window-change":
 			_ = req.Reply(true, nil)
 		case "shell":
@@ -318,6 +339,10 @@ func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 					defer s.wg.Done()
 					s.shellHandler(shell)
 				}()
+			} else if ok {
+				// No shell handler: accept the shell and drain its input so the
+				// channel cannot fill up (connection tests).
+				go io.Copy(io.Discard, ch)
 			}
 		default:
 			_ = req.Reply(false, nil)

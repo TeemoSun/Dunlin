@@ -82,6 +82,13 @@ func TestLoadDefaults(t *testing.T) {
 			cfg.TerminalReplayBytes, cfg.TerminalOutputBufferBytes,
 			cfg.TerminalScrollbackLines, cfg.TerminalMaxSessions)
 	}
+	if cfg.SFTPMaxUploadBytes != 1<<30 || cfg.SFTPMaxDownloadBytes != 1<<30 ||
+		cfg.SFTPZipMaxBytes != 1<<30 || cfg.SFTPZipMaxFiles != 2000 ||
+		cfg.SFTPListMaxEntries != 5000 || cfg.SFTPPreviewMaxBytes != 256<<10 ||
+		cfg.SFTPMaxConcurrent != 8 || cfg.SFTPOpTimeout != 30*time.Second ||
+		cfg.SFTPTransferTimeout != 30*time.Minute {
+		t.Errorf("sftp defaults = %+v", cfg)
+	}
 	wantArgon := Argon2Params{MemoryKiB: 65536, Iterations: 3, Parallelism: 2, SaltLength: 16, KeyLength: 32}
 	if cfg.Argon2 != wantArgon {
 		t.Errorf("Argon2 = %+v, want %+v", cfg.Argon2, wantArgon)
@@ -124,6 +131,15 @@ func TestLoadOverrides(t *testing.T) {
 		"DUNLIN_TERMINAL_OUTPUT_BUFFER_BYTES":    "8192",
 		"DUNLIN_TERMINAL_SCROLLBACK_LINES":       "1234",
 		"DUNLIN_TERMINAL_MAX_SESSIONS":           "7",
+		"DUNLIN_SFTP_MAX_UPLOAD_BYTES":           "2048",
+		"DUNLIN_SFTP_MAX_DOWNLOAD_BYTES":         "4096",
+		"DUNLIN_SFTP_ZIP_MAX_BYTES":              "8192",
+		"DUNLIN_SFTP_ZIP_MAX_FILES":              "12",
+		"DUNLIN_SFTP_LIST_MAX_ENTRIES":           "34",
+		"DUNLIN_SFTP_PREVIEW_MAX_BYTES":          "1024",
+		"DUNLIN_SFTP_MAX_CONCURRENT":             "3",
+		"DUNLIN_SFTP_OP_TIMEOUT":                 "7s",
+		"DUNLIN_SFTP_TRANSFER_TIMEOUT":           "9m",
 	}
 	cfg, err := LoadFrom(lookup(env))
 	if err != nil {
@@ -162,6 +178,15 @@ func TestLoadOverrides(t *testing.T) {
 		{"TerminalOutputBufferBytes", cfg.TerminalOutputBufferBytes, 8192},
 		{"TerminalScrollbackLines", cfg.TerminalScrollbackLines, 1234},
 		{"TerminalMaxSessions", cfg.TerminalMaxSessions, 7},
+		{"SFTPMaxUploadBytes", cfg.SFTPMaxUploadBytes, int64(2048)},
+		{"SFTPMaxDownloadBytes", cfg.SFTPMaxDownloadBytes, int64(4096)},
+		{"SFTPZipMaxBytes", cfg.SFTPZipMaxBytes, int64(8192)},
+		{"SFTPZipMaxFiles", cfg.SFTPZipMaxFiles, 12},
+		{"SFTPListMaxEntries", cfg.SFTPListMaxEntries, 34},
+		{"SFTPPreviewMaxBytes", cfg.SFTPPreviewMaxBytes, int64(1024)},
+		{"SFTPMaxConcurrent", cfg.SFTPMaxConcurrent, 3},
+		{"SFTPOpTimeout", cfg.SFTPOpTimeout, 7 * time.Second},
+		{"SFTPTransferTimeout", cfg.SFTPTransferTimeout, 9 * time.Minute},
 	}
 	for _, c := range checks {
 		if c.got != c.want {
@@ -271,6 +296,18 @@ func TestLoadInvalidValues(t *testing.T) {
 		{"DUNLIN_TERMINAL_SCROLLBACK_LINES", "0", "DUNLIN_TERMINAL_SCROLLBACK_LINES"},
 		{"DUNLIN_TERMINAL_MAX_SESSIONS", "0", "DUNLIN_TERMINAL_MAX_SESSIONS"},
 		{"DUNLIN_TERMINAL_MAX_SESSIONS", "1001", "DUNLIN_TERMINAL_MAX_SESSIONS"},
+		{"DUNLIN_SFTP_MAX_UPLOAD_BYTES", "0", "DUNLIN_SFTP_MAX_UPLOAD_BYTES"},
+		{"DUNLIN_SFTP_MAX_UPLOAD_BYTES", "abc", "DUNLIN_SFTP_MAX_UPLOAD_BYTES"},
+		{"DUNLIN_SFTP_MAX_DOWNLOAD_BYTES", "100", "DUNLIN_SFTP_MAX_DOWNLOAD_BYTES"},
+		{"DUNLIN_SFTP_ZIP_MAX_BYTES", "0", "DUNLIN_SFTP_ZIP_MAX_BYTES"},
+		{"DUNLIN_SFTP_ZIP_MAX_FILES", "0", "DUNLIN_SFTP_ZIP_MAX_FILES"},
+		{"DUNLIN_SFTP_LIST_MAX_ENTRIES", "0", "DUNLIN_SFTP_LIST_MAX_ENTRIES"},
+		{"DUNLIN_SFTP_PREVIEW_MAX_BYTES", "9999999999", "DUNLIN_SFTP_PREVIEW_MAX_BYTES"},
+		{"DUNLIN_SFTP_MAX_CONCURRENT", "0", "DUNLIN_SFTP_MAX_CONCURRENT"},
+		{"DUNLIN_SFTP_MAX_CONCURRENT", "65", "DUNLIN_SFTP_MAX_CONCURRENT"},
+		{"DUNLIN_SFTP_OP_TIMEOUT", "0s", "DUNLIN_SFTP_OP_TIMEOUT"},
+		{"DUNLIN_SFTP_OP_TIMEOUT", "25h", "DUNLIN_SFTP_OP_TIMEOUT"},
+		{"DUNLIN_SFTP_TRANSFER_TIMEOUT", "soon", "DUNLIN_SFTP_TRANSFER_TIMEOUT"},
 	}
 	for _, c := range cases {
 		t.Run(c.key+"="+c.value, func(t *testing.T) {

@@ -48,6 +48,14 @@ const (
 	ActionTerminalResumed   = "terminal.session.resumed"
 	ActionTerminalEnded     = "terminal.session.ended"
 	ActionTerminalDeleted   = "terminal.session.deleted"
+
+	ActionSFTPMkdir  = "sftp.mkdir"
+	ActionSFTPRename = "sftp.rename"
+	ActionSFTPCopy   = "sftp.copy"
+	ActionSFTPMove   = "sftp.move"
+	ActionSFTPDelete = "sftp.delete"
+	ActionSFTPChmod  = "sftp.chmod"
+	ActionSFTPUpload = "sftp.upload"
 )
 
 // Outcomes.

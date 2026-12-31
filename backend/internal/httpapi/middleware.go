@@ -91,6 +91,11 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// HeaderWritten reports whether the response status/headers were already
+// committed. Long-lived handlers use it to avoid writing a JSON error body
+// into an already streaming response.
+func (w *statusWriter) HeaderWritten() bool { return w.wroteHeader }
+
 func (w *statusWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()

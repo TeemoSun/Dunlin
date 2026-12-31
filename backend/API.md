@@ -1,8 +1,9 @@
 # Dunlin 后端 API（当前实现）
 
-> 适用范围：BT1「后端基础与认证」+ BT2「主机、凭据与 SSH 连接」+ BT3「终端会话保活与 WebSocket」。当前暴露认证、
-> 会话、TOTP、审计查询、主机/分组/凭据/known_hosts、SSH 连接测试与快速连接、终端会话 REST 接口与终端 WebSocket、
-> 健康检查；SFTP、监控采集、API Key/Agent API 等尚未实现。实现与本文不一致时以实现为准并请提 issue/修正文档。
+> 适用范围：BT1「后端基础与认证」+ BT2「主机、凭据与 SSH 连接」+ BT3「终端会话保活与 WebSocket」+ BT4「SFTP 文件管理」。
+> 当前暴露认证、会话、TOTP、审计查询、主机/分组/凭据/known_hosts、SSH 连接测试与快速连接、终端会话 REST 接口与
+> 终端 WebSocket、SFTP 文件浏览/上传/下载/操作/预览接口、健康检查；监控采集、API Key/Agent API 等尚未实现。
+> 实现与本文不一致时以实现为准并请提 issue/修正文档。
 >
 > 接口路径全部为 `/api/v1/...`，仅 `/healthz` 例外。基地址即部署访问源（如 `https://dunlin.example.com`）。
 > 子路径部署（`BASE_PATH`）不支持。
@@ -26,6 +27,12 @@
 - **例外**：连接测试/快速连接（`POST /hosts/{id}/test`、`POST /ssh/test`）把“连接本身的失败”表达为
   **HTTP 200 + `{"ok":false,"code":...}`**（不是 `error` 包装，见 5A.6）；`/healthz` 的 503 为
   `{"status":"unavailable"}`。其余所有非 2xx 响应都使用上面的错误格式。
+- **SFTP 例外**：`GET .../download` 在响应头已发出后若 SFTP 读取失败，无法再改状态码或写 JSON；此时连接被中断，
+  客户端会看到不完整的响应（`Content-Length` 不符或损坏的 zip），应直接重试/续传。zip 与预览内容没有 `Content-Length`，
+  中途失败会截断 zip（`archive/zip` 可检测）或截断图片/PDF。
+- **SFTP 主机密钥错误**：与终端不同，SFTP 的 `host_key_unverified` / `host_key_mismatch` 错误体中额外带
+  `host_key`、`expected` 与 `pending_token`（结构同 5A.6 的测试结果），前端可直接展示指纹并调用
+  `POST /api/v1/known-hosts/trust` 完成确认，无需先调用主机测试接口。
 - **安全响应头**：每个响应都带 `Content-Security-Policy`、`X-Content-Type-Options: nosniff`、
   `X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Permissions-Policy`、
   `Cross-Origin-Opener-Policy: same-origin`、`Cross-Origin-Resource-Policy: same-origin`、
@@ -126,6 +133,23 @@
 | 502 | `connection_failed` | 创建终端会话时 TCP/代理/跳板机/握手失败、超时或无法启动 shell |
 | 502 | `credential_unreadable` / `private_key_invalid` / `private_key_passphrase_required` | 创建终端会话时已存凭据无法解密或私钥异常 |
 | 503 | `server_shutting_down` | 服务正在优雅退出：拒绝创建终端会话与 WebSocket 握手 |
+| 400 | `validation_error` | SFTP：路径/名称/模式非法（含控制字符、非法 UTF-8、过长的路径或名称、非法 `overwrite`、非法范围参数组合等） |
+| 403 | `permission_denied` | SFTP：远端 SFTP 服务器拒绝权限（读/写/列目录等） |
+| 404 | `no_such_file` | SFTP：远端路径不存在（主机不存在仍是 `not_found`） |
+| 409 | `file_exists` | SFTP：目标已存在（mkdir/rename/copy/move/upload 未允许覆盖） |
+| 409 | `is_directory` | SFTP：对目录使用了仅支持文件的操作（单文件下载、预览、上传到目录） |
+| 409 | `not_directory` | SFTP：路径或父路径不是目录（列目录、上传父路径等） |
+| 409 | `directory_not_empty` | SFTP：删除非空目录但未启用递归 |
+| 400 | `recursive_required` | SFTP：复制/删除目录需要 `recursive=true` |
+| 400 | `path_not_allowed` | SFTP：拒绝的行为（删除/重命名/复制/移动/zip/下载根目录 `/`；zip 不安全的条目名） |
+| 413 | `file_too_large` | SFTP：上传/下载/zip 总大小/预览超过 `DUNLIN_SFTP_*` 限制 |
+| 422 | `too_many_files` | SFTP：zip 条目数超过 `DUNLIN_SFTP_ZIP_MAX_FILES` |
+| 422 | `not_previewable` | SFTP：该类型不支持内联预览（HTML/SVG/二进制等） |
+| 422 | `not_supported` | SFTP：远端服务器不支持该 SFTP 扩展（例如覆盖上传缺少 `posix-rename@openssh.com`） |
+| 429 | `too_many_sftp_requests` | SFTP：并发 SFTP 请求达到 `DUNLIN_SFTP_MAX_CONCURRENT`；响应带 `Retry-After: 1`，客户端可重试 |
+| 504 | `sftp_timeout` | SFTP：请求在 `DUNLIN_SFTP_OP_TIMEOUT`/`DUNLIN_SFTP_TRANSFER_TIMEOUT` 内未完成，或客户端取消 |
+| 502 | SFTP 主机连接类错误 | `auth_failed`、`connection_failed`、`credential_unreadable`、`private_key_invalid`、`private_key_passphrase_required`、`remote_failure`、`remote_io_error`（映射与终端会话一致） |
+| 409 | SFTP 主机密钥/凭据类错误 | `host_key_unverified`（含 `host_key` 与 `pending_token`）、`host_key_mismatch`（含 `host_key` 与 `expected`，无 `pending_token`）、`credential_missing` |
 | 500 | `internal_error` | 未预期内部错误（不泄露细节；查日志 `request_id`） |
 
 ## 4. 限速与锁定语义
@@ -913,6 +937,206 @@
   （与连接测试相同的稳定结果码）。
 - 同一会话仅一个接入；新接入接管旧接入时旧连接收到 `4001`，不会出现两个浏览器同时观看（B10）。
 
+
+## 5C. SFTP 文件管理（BT4）
+
+SFTP 接口用于浏览、上传、下载、操作和预览已保存主机上的文件。**每个请求都会新建一条 SSH 连接**（`hosts.DialHost`：
+解密凭据 → 代理/跳板机 → **逐跳 known_hosts 校验**），打开 `sftp` 子系统、执行一个操作后关闭。主机密钥与凭据错误
+使用与 5A/5B 相同的结果码；`host_key_unverified` 同样带 `host_key` 与 `pending_token`，`host_key_mismatch` 带
+`host_key` 与 `expected`，但**不会**返回 pending token。
+
+### 5C.1 基本约定
+
+- 所有路径都是**目标机器上的 SFTP 路径**（POSIX，相对目标账户的工作目录；省略、`""`、`.` 表示主目录）。`~` **不会**展开。
+  响应里的 `path` 始终是目标服务器返回的绝对路径。Dunlin **不做沙箱**：可达范围就是该 SSH 账号在目标机上的权限。
+- 路径中的控制字符、非法 UTF-8、超过 4096 字节的路径返回 `400 validation_error`，在连接前拒绝；这防止名称里的
+  CR/LF 破坏响应头或日志。单个文件名用于 rename/upload/zip 时不能包含 `/` 或 `\`，长度不超过 255 字节。
+- 所有接口需要登录会话 Cookie；写操作（POST）需要 `X-CSRF-Token`（与其它接口相同，见第 2 节）。`GET`/`HEAD` 不需要。
+- 请求/响应均为 JSON（除上传 body 与下载/zip/预览内容流）。**上传是 `application/octet-stream` 原始 body**，不是 JSON、
+  不是 multipart；JSON 接口仍拒绝未知字段与尾随数据。
+- 目录 `Entry` 对象：
+
+  ```json
+  {
+    "name": "notes.txt",
+    "path": "/home/deploy/notes.txt",
+    "type": "file",
+    "size": 1234,
+    "mode": "0644",
+    "modified_at": "2026-03-01T12:00:00Z",
+    "link_target": ""
+  }
+  ```
+
+  `type`：`file` / `directory` / `symlink` / `other`。`mode` 是四位八进制权限字符串（仅 `0000`–`0777` 的权限位；
+  setuid/setgid/sticky 不在 API 中展示，也无法通过 chmod 设置）。`link_target` 仅符号链接且远端允许 readlink 时出现。
+  符号链接本身按 `symlink` 展示；下载/预览/操作会跟随链接（由目标服务器决定），rename/delete 作用于链接本身，
+  复制会重建链接而不是复制目标内容。
+- **远程错误映射**（SFTP 状态码 → API `code`）：`no such file` → `404 no_such_file`；`permission denied` →
+  `403 permission_denied`；`file exists` → `409 file_exists`；路径是目录 → `409 is_directory`；路径不是目录 →
+  `409 not_directory`；目录非空 → `409 directory_not_empty`；不支持的操作 → `422 not_supported`；其它远端失败 →
+  `502 remote_failure`。连接层面的错误与终端一致：`409 host_key_unverified`/`host_key_mismatch`/`credential_missing`，
+  `502 auth_failed`/`connection_failed`/`credential_unreadable`/`private_key_invalid`/`private_key_passphrase_required`。
+  错误信息不回显目标文件内容、路径中的凭据或主机密码；路径本身属于管理性信息，会出现在 `details` 与消息中（与主机/终端一致的边界）。
+- **并发与超时**：每个请求（含列表/预览）占用一个并发槽；同时进行的 SFTP 请求达到 `DUNLIN_SFTP_MAX_CONCURRENT`
+  （默认 8）时立即返回 `429 too_many_sftp_requests`（带 `Retry-After: 1`），**不在服务端排队**。非传输操作受
+  `DUNLIN_SFTP_OP_TIMEOUT`（默认 30s）约束；上传/下载/zip/复制/删除受 `DUNLIN_SFTP_TRANSFER_TIMEOUT`（默认 30m）约束。
+  超时或客户端中途断开都会取消请求并关闭 SSH 连接（因此 SFTP 读/写不会永久挂起）。
+- **审计**：只记录文件**写**操作（`sftp.mkdir/rename/copy/move/delete/chmod/upload`），成功时写；`details` 含
+  `host_id`、`host_name`、路径/来源/目标、`overwrite`/`recursive` 等、上传字节数；**不包含文件内容**，也不记录列表、下载、
+  预览（读取类操作与主机连接测试一样不写审计，避免噪声；下载/预览的响应内容只存在于该次 HTTP 流中）。
+- **不持久化**：服务端不保存传输任务、进度、历史或断点；所有状态在连接与 HTTP 请求内。服务重启不会恢复任何传输。
+
+### 5C.2 浏览：`GET /api/v1/sftp/hosts/{host}/list?path=/some/dir`
+
+- 200：
+
+  ```json
+  {
+    "path": "/home/deploy",
+    "parent": "/home",
+    "home": "/home/deploy",
+    "entries": [Entry, ...],
+    "truncated": false
+  }
+  ```
+
+  `entries` 按 `name` 升序；`.entries` 最多 `DUNLIN_SFTP_LIST_MAX_ENTRIES`（默认 5000）项，超出时 `truncated=true`
+  （只返回字典序前 N 项，前端可提示用户进入子目录）。名称含控制字符或非法 UTF-8 的条目会被跳过（API 无法安全寻址）。
+  `parent` 在根目录时等于 `/`；`home` 是目标服务器的工作目录，用于“回到主目录”。目录不存在 → `404 no_such_file`；
+  目标是文件 → `409 not_directory`；无权限 → `403 permission_denied`。需要登录；不写审计。
+- **进入目录**就是再次调用本接口并传新的 `path`；没有单独的 cd/会话状态。
+
+### 5C.3 文件操作
+
+| 接口 | 请求体 | 成功响应 | 说明 |
+| --- | --- | --- | --- |
+| `POST /api/v1/sftp/hosts/{host}/mkdir` | `{"path":"/home/u/newdir"}` | `201` + Entry | 只创建一层；父目录必须存在（否则 `404 no_such_file` 或 `409 not_directory`）；目标已存在 → `409 file_exists`；根目录 → `409 file_exists` |
+| `POST /api/v1/sftp/hosts/{host}/rename` | `{"path":"/home/u/a.txt","new_name":"b.txt"}` | `200` + Entry | 同目录内改名；`new_name` 是单个路径分量；目标已存在 → `409 file_exists`；根目录不能改名 → `400 path_not_allowed` |
+| `POST .../copy` | `{"from":"/home/u/a","to":"/home/u/b","recursive":false}` | `200` + Entry | 文件/符号链接直接复制；目录必须 `recursive=true`（否则 `400 recursive_required`）；目标不得存在（`409 file_exists`）；不得把目录复制进自身子树（`400 validation_error`）；文件流式复制（32 KiB 缓冲），保留权限；失败时尽力删除未完成的目标，非原子 |
+| `POST .../move` | `{"from":"/home/u/a","to":"/home/u/b"}` | `200` + Entry | 使用 SFTP rename；同一文件系统内有效，跨文件系统（EXDEV）失败后需自行 copy+delete；目标不得存在；不得移入自身子树；根目录不允许 |
+| `POST .../delete` | `{"paths":["/home/u/a","/home/u/dir"],"recursive":false}` | `200` + `{"deleted":2}` | 路径按序删除，非原子；目录必须 `recursive=true` 且会递归删除（`RemoveAll`）；文件/符号链接无需 recursive；根目录拒绝（`400 path_not_allowed`）；同一次请求里不能同时含父路径与其子路径；一次最多 1000 个路径 |
+| `POST .../chmod` | `{"path":"/home/u/a","mode":"755"}` | `200` + Entry | `mode` 为 3–4 位八进制，只接受 `0000`–`0777`（setuid/setgid/sticky 拒绝，`400 validation_error`）；根目录拒绝 |
+
+所有操作成功后写对应审计；重命名/移动/复制返回新的 Entry；删除返回删除的数量。目标不存在 → `404 no_such_file`。
+GET 类错误使用统一 error 格式；请求体规则同第 1 节。
+
+### 5C.4 上传：`POST /api/v1/sftp/hosts/{host}/upload?path=/home/u/file.bin[&overwrite=true]`
+
+- **请求**：原始文件字节作为 body（`Content-Type` 任意，推荐 `application/octet-stream`）；`path` 是目标文件路径。
+  `overwrite` 可选，默认 `false`。无 JSON 包装。
+- **流式**：Dunlin 把 body 直接写入目标目录下的隐藏临时文件（`.dunlin-upload-<随机>.part`），写完后再原子改名到目标。
+  不会把整个文件读入内存（固定 32 KiB 缓冲）；临时文件最大写入 `DUNLIN_SFTP_MAX_UPLOAD_BYTES`（默认 1 GiB）后停止。
+  声明的 `Content-Length` 超过上限时在连接前返回 `413 file_too_large`；未声称长度时边读边计数，超过后同样返回 `413`
+  并清理临时文件。取消/超时/body 读取失败都会尽力删除临时文件，**不会留下半成品目标文件**，也不会破坏已有目标。
+- 目标已存在且 `overwrite=false` → `409 file_exists`（在写入前拒绝）；`overwrite=true` 时用服务器的
+  `posix-rename@openssh.com` 原子替换；服务器不支持该扩展时返回 `422 not_supported`（不会先删旧文件）。
+  目标路径是目录 → `409 is_directory`；父目录不存在/不是目录 → `404 no_such_file`/`409 not_directory`。
+- **成功**：`201` + `{"path":"/home/u/file.bin","entry":Entry,"overwritten":false}`。写审计 `sftp.upload`（含字节数）。
+- **多文件 / 文件夹上传**：接口**一次一个文件**。前端队列对每个文件各发一个上传请求；文件夹由前端递归枚举目录、
+  先调用 `mkdir` 建目录（或按层级创建）再逐文件上传。Dunlin 不接收多文件/multipart 请求，因此单个文件的进度、取消与
+  重试天然独立；上传**不支持断点续传**（重试会从头传，因为 SFTP 写入不保留偏移状态）。服务端不保存队列。
+- **进度/取消/重试（F8）**：进度由浏览器根据 `Content-Length`/已发送字节观察；取消 = 中止 HTTP 请求（服务端 context
+  取消、关闭 SFTP/SSH、清理临时文件）；重试 = 重新发起请求。服务端不提供进度查询或可恢复的传输 ID。
+
+### 5C.5 下载：`GET /api/v1/sftp/hosts/{host}/download?path=/home/u/file.bin`
+
+- 单文件流式下载。响应头：`Content-Type: application/octet-stream`、`Content-Disposition: attachment; filename=...`
+  （经 `mime.FormatMediaType` 转义，名称中的引号/分号/非 ASCII 安全编码，控制字符在路径校验阶段已拒绝）、
+  `Accept-Ranges: bytes`、`Content-Length`、`ETag`（大小+修改时间）、`Last-Modified`、`X-Content-Type-Options: nosniff`。
+- **Range 断点续传**：支持单个字节范围（`bytes=start-end`、`bytes=start-`、`bytes=-suffix`），满足时返回
+  `206 Partial Content` + `Content-Range: bytes start-end/size`；不支持多范围（`bytes=0-1,3-4` 返回 `416 invalid_range`）。
+  非法/越界范围返回 `416 invalid_range` 与 `Content-Range: bytes */size`。`If-Range` 仅与本次返回的 ETag 精确匹配时
+  才应用范围，否则返回完整 200（文件在下载间被修改时避免拼出损坏内容）。Range 从 SFTP 内 `Seek` 到偏移后流式读取，
+  不将文件读入内存。
+- 目录 → `409 is_directory`；超过 `DUNLIN_SFTP_MAX_DOWNLOAD_BYTES`（默认 1 GiB）→ `413 file_too_large`；不存在 →
+  `404 no_such_file`；无权限 → `403 permission_denied`。`HEAD` 可用（返回相同头，无 body）。
+- 响应头发出后远端读取失败无法改为 JSON 错误；连接会中断，客户端按不完整响应处理并可用 `Range` 续传到已收到的字节。
+  下载不写审计。
+
+### 5C.6 多选打包：`POST /api/v1/sftp/hosts/{host}/download/zip`
+
+- 请求体 `{"paths":["/home/u/a.txt","/home/u/dir"]}`（非空，最多由运行时限制约束）；所选目录递归包含。请求体是 JSON，
+  需要 `Content-Type: application/json` 与 CSRF token（因为会读取多个远端路径且不是幂等 GET；取消/重试语义同其他 POST）。
+- 200 响应是**流式 zip**（`Content-Type: application/zip`、`Content-Disposition: attachment; filename="dunlin-files.zip"`
+  或单选目录/文件时 `<name>.zip`、`Accept-Ranges: none`、`Transfer-Encoding: chunked`、**无 `Content-Length`**）。
+  额外响应头 `X-Dunlin-Zip-Files`（条目数）与 `X-Dunlin-Zip-Bytes`（未压缩总字节数）。zip 在写出的同时生成，
+  **不落盘、不整包驻留内存**；每个文件流式读入 zip 的 deflate writer。
+- **不支持续传**：压缩流没有可寻址的偏移，服务端不保存 zip；中断后只能重新发起整个打包请求。`Range` 请求头被忽略
+  （`Accept-Ranges: none`）。
+- **条目路径**：顶层条目使用所选路径的基名；目录内容相对其父目录（例如选择 `/a/dir` 得到 `dir/`、`dir/x`）；
+  绝不生成绝对路径、`..`、空分量或反斜杠路径；重复条目/父路径与子路径同时选择会被拒绝（`400 validation_error`）；
+  根目录 `/` 不可作为 zip 下载（`400 path_not_allowed`）。符号链接以其链接目标文本存入（不跟随），设备/套接字等特殊
+  文件跳过。**zip slip** 防护：写入前对每个条目名做分量校验。
+- 限制：条目数（含目录）≤ `DUNLIN_SFTP_ZIP_MAX_FILES`（默认 2000），总未压缩字节 ≤ `DUNLIN_SFTP_ZIP_MAX_BYTES`
+  （默认 1 GiB），超过返回 `422 too_many_files` / `413 file_too_large`（在发送 zip 头之前检查）。
+  扫描后文件若在传输中变大，最多读取扫描时大小的字节，避免绕过限制。不写审计。
+
+### 5C.7 预览：`GET /api/v1/sftp/hosts/{host}/preview?path=...` 与 `GET .../preview/content?path=...`
+
+`GET .../preview` 返回 JSON 清单（不返回原始二进制）：
+
+```json
+{
+  "path": "/home/u/page.html",
+  "name": "page.html",
+  "type": "file",
+  "kind": "text",
+  "previewable": true,
+  "mime": "text/plain; charset=utf-8",
+  "size": 43,
+  "modified_at": "2026-03-01T12:00:00Z",
+  "text": "<html>...",
+  "truncated": false
+}
+```
+
+- `kind`：`text`、`image`、`pdf`、`binary`。
+  - **文本**：扩展名已知为文本（txt/md/log/csv/json/yaml/xml/html/svg/js/css/源码等）或未知扩展经内容嗅探无 NUL 且是
+    有效 UTF-8 时，`kind=text`，内容直接以 JSON 字符串返回在 `text` 中；最多读取 `DUNLIN_SFTP_PREVIEW_MAX_BYTES`
+    （默认 256 KiB），超出时 `truncated=true`（截断在完整 UTF-8 字符边界）。**HTML/SVG/XML 也按 `text/plain` 处理，
+    永不作为同源可执行文档**；`text` 字段是 JSON 字符串，前端不得用 `innerHTML` 注入。文本中的控制字符原样返回在 JSON
+    字符串里（转义由 JSON 负责），不含 NUL（含 NUL 视为二进制）。
+  - **图片**：仅安全光栅格式（png/jpg/jpeg/gif/webp/bmp/ico/avif）。`previewable=true` 且 `content_url` 指向
+    `GET .../preview/content?path=...`。SVG **不在图片之列**（按文本处理）。超过 `DUNLIN_SFTP_MAX_DOWNLOAD_BYTES` 时
+    `previewable=false, reason="too_large"`。
+  - **PDF**：`kind=pdf`，`content_url` 指向同一内容端点。超过 `DUNLIN_SFTP_MAX_DOWNLOAD_BYTES` 时不可内联。
+  - **二进制/未知且不可嗅探为文本**：`previewable=false, kind=binary, reason="binary"`（未知扩展但含 NUL）或
+    `reason="not_text"`（已知文本扩展但内容含 NUL/非法 UTF-8）。
+- `GET .../preview/content?path=...` 只提供**图片与 PDF**的原始字节：
+  - 明确的 `Content-Type`（仅白名单，绝不按扩展名返回 `text/html`、`image/svg+xml` 等主动类型）；
+  - `Content-Disposition: inline; filename=...`（安全转义）、`Content-Length`、`X-Content-Type-Options: nosniff`、
+    `Accept-Ranges: none`；
+  - 覆盖全局 CSP 为 `Content-Security-Policy: default-src 'none'; sandbox`：即使用户内容被浏览器当作文档，也不能执行脚本、
+    加载资源或获得同源权限（图片/PDF 由浏览器内置查看器显示，不继承页面脚本上下文）；
+  - HTML/SVG/文本/二进制请求该端点 → `422 not_previewable`。目录 → `409 is_directory`；不存在 → `404 no_such_file`；
+    权限 → `403 permission_denied`。`HEAD` 可用。
+- 预览属于只读操作，不写审计。预览读取同样为流式（文本按上限读取、图片/PDF 按固定缓冲流式写出），不整文件驻留内存。
+- **前端安全提示**：文本预览用 `textContent` 渲染；图片用 `<img src=content_url>`（或 blob URL），PDF 用 `<iframe src=content_url>`
+  时该响应已带 `sandbox` CSP；不要把任何用户内容作为 `srcdoc` 或同源 HTML 插入页面。
+
+### 5C.8 传输队列（F8）的边界
+
+服务端**没有**传输任务队列、没有持久化、没有后台重试/定时调度、没有跨重启恢复，也不提供 `transfer id`/进度轮询接口。
+选择**客户端驱动**的原因：SFTP 传输本来就是字节流；把队列放在浏览器可以让进度、暂停/取消、并发数与重试策略由前端直接控制，
+服务端保持无状态、无内存任务表、重启即清空（与终端的“不恢复会话”一致）。服务端只提供：
+- 每个请求的流式连接与取消（HTTP 断开 → 取消上下文 → 关闭 SFTP/SSH → 上传清理临时文件）；
+- `429 too_many_sftp_requests` + `Retry-After` 作为并发背压，前端队列据此排队重试；
+- 单文件下载的 Range 续传与 `ETag`/`If-Range`；zip 明确不可续传；上传重试从头开始；
+- 上传/下载/zip/预览的大小与超时限制（见 5C.1 与 README 环境变量表）。
+
+### 5C.9 安全说明
+
+- 所有 SFTP 操作只通过 `hosts.DialHost` 获取连接；不存在绕过 known_hosts 的拨号路径。主机密钥未确认/变化、凭据缺失、
+  凭据不可解密、认证失败均返回与 5A/5B 一致的结果码；`host_key_unverified` 的 `pending_token` 由现有 hostkey signer 签发，
+  仍需管理员调用 `/known-hosts/trust` 才生效，`host_key_mismatch` 不能用 trust 覆盖。
+- 主机密码、私钥、口令、代理密码不会出现在 SFTP 响应、审计、日志或错误消息中；SFTP 错误消息不包含文件内容。
+- 路径不做本地文件系统映射：所有路径只发给目标 SFTP 服务器。响应头由 `mime.FormatMediaType` 生成，路径控制字符在连接前
+  拒绝；zip 条目名经过分量校验，杜绝 zip slip、绝对路径与 `..`。
+- 主动内容（HTML/SVG/XML/JS）永不以可执行 MIME 返回；预览内容响应带 `sandbox` CSP 与 `nosniff`；全局安全响应头仍然生效
+  （CSP、`Cache-Control: no-store` 等）。预览 JSON 不含原始 HTML 的未转义注入上下文（JSON 编码）。
+- 不提供在线编辑、搜索、收藏/最近路径、服务端互传/分享、FTP/WebDAV/SMB、拖拽到终端、权限分级（F5/F7/F9–F13 明确不做）。
+
 ## 6. 审计动作与字段
 
 | `action` | 何时记录 | `outcome` | `details` 可能字段 | 目标 |
@@ -943,6 +1167,13 @@
 | `terminal.session.resumed` | 终端会话恢复（状态发生变化时） | `success` | `reason`: `attach` \| `manual` | `terminal_session` + 会话 id |
 | `terminal.session.ended` | 终端会话结束（SSH shell 关闭或连接丢失） | `success` | `reason`: `user_requested` \| `shell_exited` \| `connection_lost` \| `server_shutdown` \| `server_restart` | `terminal_session` + 会话 id |
 | `terminal.session.deleted` | 删除已结束的终端会话记录（手动清理） | `success` | `title`、`host_name`、`state` | `terminal_session` + 会话 id |
+| `sftp.mkdir` | SFTP 新建目录 | `success` | `host_id`、`host_name`、`path` | `host` + 主机 id |
+| `sftp.rename` | SFTP 重命名 | `success` | `host_id`、`host_name`、`path`、`to` | `host` + 主机 id |
+| `sftp.copy` | SFTP 复制（文件或递归目录） | `success` | `host_id`、`host_name`、`from`、`to`、`recursive` | `host` + 主机 id |
+| `sftp.move` | SFTP 移动/改名 | `success` | `host_id`、`host_name`、`from`、`to` | `host` + 主机 id |
+| `sftp.delete` | SFTP 删除（文件或递归目录） | `success` | `host_id`、`host_name`、`paths`（最多 20 个，超出以 `…` 标记）、`path_count`、`recursive` | `host` + 主机 id |
+| `sftp.chmod` | SFTP 修改权限 | `success` | `host_id`、`host_name`、`path`、`mode` | `host` + 主机 id |
+| `sftp.upload` | SFTP 上传完成（临时文件已改名到目标） | `success` | `host_id`、`host_name`、`path`、`size`、`overwritten` | `host` + 主机 id |
 
 补充：
 
@@ -956,6 +1187,9 @@
   失败的凭据校验、连接测试、快速连接与在线探测**不写审计**（避免噪声）。
 - 主机审计的 `details` 只包含名称、类型、存在性布尔值、主机密钥标识与指纹等非敏感信息；**不包含**任何凭据值、
   私钥、口令、代理密码或 pending token。
+- SFTP 审计只记录成功的文件写操作（`sftp.mkdir/rename/copy/move/delete/chmod/upload`），`actor` 为当前登录管理员，
+  `details` 只含主机 id/名称、路径、模式、大小、布尔标志等，**不含文件内容、文件哈希或凭据**。列表、下载、zip、预览以及
+  失败的写操作不写审计（避免噪声；文件读取记录在访问日志的路径与状态中）。
 - 终端会话审计的 `actor` 为触发动作的登录管理员（WebSocket 自动挂起/结束使用该连接握手时的管理员；`server_shutdown`/
   `server_restart` 为系统动作，`actor_user_id` 为 `null`、`actor_username` 为空）。审计**不包含**终端输出、回放内容、
   VT 快照、输入字节或任何凭据；`created`/`ended` 失败不写审计。`server_restart` 的清理只改数据库记录，不逐条写审计。
@@ -1006,6 +1240,33 @@ curl -s -b "$JAR" "$BASE/api/v1/audit-logs?limit=20"
 
 > 提示：TOTP 码每 30 秒变化且一次性；自动化测试/脚本中若复用同一码会被 `401 invalid_code` 拒绝（重放保护）。
 
+### SFTP 典型流程（BT4）
+
+```bash
+# 13) 列主目录（path 省略即主目录）；主机密钥需已确认
+curl -s -b "$JAR" "$BASE/api/v1/sftp/hosts/$HOST/list"
+
+# 14) 上传一个文件（原始 body）；进度由客户端按已发送字节观察，取消=中止请求
+printf 'hello' | curl -s -b "$JAR" -X POST -H "X-CSRF-Token: $CSRF" \
+  -H 'Content-Type: application/octet-stream' --data-binary @- \
+  "$BASE/api/v1/sftp/hosts/$HOST/upload?path=hello.txt"
+
+# 15) 下载（支持 Range：bytes=start-end）；-C 可续传到本地已有文件
+curl -s -b "$JAR" -OJ "$BASE/api/v1/sftp/hosts/$HOST/download?path=hello.txt"
+curl -s -b "$JAR" -H 'Range: bytes=10-' -o part.bin \
+  "$BASE/api/v1/sftp/hosts/$HOST/download?path=hello.txt"
+
+# 16) 多选打包（流式 zip，不可续传；需 CSRF）
+curl -s -b "$JAR" -X POST -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -d '{"paths":["hello.txt","docs"]}' -OJ \
+  "$BASE/api/v1/sftp/hosts/$HOST/download/zip"
+
+# 17) 文件操作与预览
+curl -s -b "$JAR" -X POST -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -d '{"path":"newdir"}' "$BASE/api/v1/sftp/hosts/$HOST/mkdir"
+curl -s -b "$JAR" "$BASE/api/v1/sftp/hosts/$HOST/preview?path=hello.txt"
+```
+
 ### 主机与主机密钥流程（BT2）
 
 ```bash
@@ -1035,7 +1296,7 @@ curl -s -b "$JAR" -X POST -H "X-CSRF-Token: $CSRF" "$BASE/api/v1/hosts/$HOST/tes
 
 ## 8. 尚未实现的接口（规划中，勿依赖）
 
-- SFTP 文件接口、主机监控采集与查询（SSH 统一连接层 `hosts.DialHost`/`DialQuick` 已就绪，后续复用）；
+- 主机监控采集与查询（SSH 统一连接层 `hosts.DialHost`/`DialQuick` 已就绪，后续复用）；
 - 终端快速连接（不保存主机的终端会话；A15 的终端形态）：当前创建终端会话只接受已保存主机的 `host_id`；
 - API Key 管理与 Agent API（`Authorization` 头等尚未定义）；
 - 审计导出/保留清理、日志轮转；

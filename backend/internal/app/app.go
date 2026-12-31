@@ -21,6 +21,7 @@ import (
 	"github.com/teemosun/dunlin/backend/internal/hoststore"
 	"github.com/teemosun/dunlin/backend/internal/httpapi"
 	"github.com/teemosun/dunlin/backend/internal/secretbox"
+	"github.com/teemosun/dunlin/backend/internal/sftp"
 	"github.com/teemosun/dunlin/backend/internal/sshconn"
 	"github.com/teemosun/dunlin/backend/internal/store"
 	"github.com/teemosun/dunlin/backend/internal/terminal"
@@ -191,11 +192,33 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		return nil, fmt.Errorf("app: create terminal manager: %w", err)
 	}
 
+	// SFTP file management: stateless per request, always through DialHost.
+	sftpSvc, err := sftp.New(sftp.Options{
+		Hosts:  hostSvc,
+		Audit:  auditSvc,
+		Logger: logger,
+		Limits: sftp.Limits{
+			MaxUploadBytes:   cfg.SFTPMaxUploadBytes,
+			MaxDownloadBytes: cfg.SFTPMaxDownloadBytes,
+			ZipMaxBytes:      cfg.SFTPZipMaxBytes,
+			ZipMaxFiles:      cfg.SFTPZipMaxFiles,
+			ListMaxEntries:   cfg.SFTPListMaxEntries,
+			PreviewMaxBytes:  cfg.SFTPPreviewMaxBytes,
+			MaxConcurrent:    cfg.SFTPMaxConcurrent,
+			OpTimeout:        cfg.SFTPOpTimeout,
+			TransferTimeout:  cfg.SFTPTransferTimeout,
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: create sftp service: %w", err)
+	}
+
 	srv, err := httpapi.New(httpapi.Options{
 		Auth:           authSvc,
 		Audit:          auditSvc,
 		Hosts:          hostSvc,
 		Terminal:       termMgr,
+		SFTP:           sftpSvc,
 		Logger:         logger,
 		PublicURL:      cfg.PublicURL,
 		TrustedProxies: cfg.TrustedProxies,

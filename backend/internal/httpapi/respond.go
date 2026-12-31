@@ -10,7 +10,9 @@ import (
 	"strconv"
 
 	"github.com/teemosun/dunlin/backend/internal/auth"
+	"github.com/teemosun/dunlin/backend/internal/hostkey"
 	"github.com/teemosun/dunlin/backend/internal/hosts"
+	"github.com/teemosun/dunlin/backend/internal/sftp"
 	"github.com/teemosun/dunlin/backend/internal/terminal"
 )
 
@@ -151,6 +153,82 @@ func statusForTerminalCode(code string) int {
 	}
 }
 
+// statusForSFTPCode maps SFTP domain error codes to HTTP statuses.
+func statusForSFTPCode(code string) int {
+	switch code {
+	case sftp.CodeValidation, sftp.CodeRecursiveRequired, sftp.CodeRefusedPath:
+		return http.StatusBadRequest
+	case sftp.CodeInvalidRange:
+		return http.StatusRequestedRangeNotSatisfiable
+	case sftp.CodeNotFound, sftp.CodeNoSuchFile:
+		return http.StatusNotFound
+	case sftp.CodeFileExists, sftp.CodeIsDirectory, sftp.CodeNotDirectory,
+		sftp.CodeDirectoryNotEmpty, sftp.CodeHostKeyUnverified, sftp.CodeHostKeyMismatch,
+		sftp.CodeCredentialMissing:
+		return http.StatusConflict
+	case sftp.CodeFileTooLarge:
+		return http.StatusRequestEntityTooLarge
+	case sftp.CodeTooManyFiles, sftp.CodeNotPreviewable, sftp.CodeNotSupported:
+		return http.StatusUnprocessableEntity
+	case sftp.CodePermissionDenied:
+		return http.StatusForbidden
+	case sftp.CodeBusy:
+		return http.StatusTooManyRequests
+	case sftp.CodeTransferTimeout:
+		return http.StatusGatewayTimeout
+	case sftp.CodeAuthFailed, sftp.CodeConnectionFailed, sftp.CodeCredentialUnread,
+		sftp.CodePrivateKeyInvalid, sftp.CodePassphraseRequired, sftp.CodeRemoteFailure, sftp.CodeRemoteIO:
+		return http.StatusBadGateway
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+// sftpHostKeyView is the host-key shape used in SFTP errors (same fields as
+// the host test result's host_key/expected).
+type sftpHostKeyView struct {
+	HostKey           string `json:"host_key"`
+	Algorithm         string `json:"algorithm"`
+	FingerprintSHA256 string `json:"fingerprint_sha256"`
+	PublicKey         string `json:"public_key"`
+	Trusted           bool   `json:"trusted"`
+}
+
+type sftpErrorDetail struct {
+	Code         string           `json:"code"`
+	Message      string           `json:"message"`
+	HostKey      *sftpHostKeyView `json:"host_key,omitempty"`
+	Expected     *sftpHostKeyView `json:"expected,omitempty"`
+	PendingToken string           `json:"pending_token,omitempty"`
+}
+
+// writeSFTPError renders an SFTP domain error. Host-key errors additionally
+// carry the observed/pinned key and, for an unverified key, the pending token
+// (the same information the host test endpoint returns) so the client can
+// finish the standard trust flow.
+func writeSFTPError(w http.ResponseWriter, status int, err *sftp.Error) {
+	detail := sftpErrorDetail{Code: err.Code, Message: err.Message}
+	detail.HostKey = hostKeyViewForSFTP(err.HostKey, false)
+	detail.Expected = hostKeyViewForSFTP(err.Expected, true)
+	detail.PendingToken = err.PendingToken
+	writeJSON(w, status, struct {
+		Error sftpErrorDetail `json:"error"`
+	}{Error: detail})
+}
+
+func hostKeyViewForSFTP(info *hostkey.Info, trusted bool) *sftpHostKeyView {
+	if info == nil {
+		return nil
+	}
+	return &sftpHostKeyView{
+		HostKey:           info.HostKey,
+		Algorithm:         info.Algorithm,
+		FingerprintSHA256: info.Fingerprint,
+		PublicKey:         info.PublicKey,
+		Trusted:           trusted,
+	}
+}
+
 // writeRequestError renders an error produced by a handler. Domain errors are
 // mapped to their HTTP status; unexpected errors are logged and replaced with
 // a generic message.
@@ -170,6 +248,21 @@ func (s *Server) writeRequestError(w http.ResponseWriter, r *http.Request, err e
 			)
 		}
 		writeError(w, status, hostErr.Code, hostErr.Message)
+		return
+	}
+	var sftpErr *sftp.Error
+	if errors.As(err, &sftpErr) {
+		status := statusForSFTPCode(sftpErr.Code)
+		if status >= http.StatusInternalServerError {
+			s.log.Error("request failed",
+				"request_id", requestIDFrom(r.Context()),
+				"code", sftpErr.Code,
+			)
+		}
+		if status == http.StatusTooManyRequests {
+			w.Header().Set("Retry-After", "1")
+		}
+		writeSFTPError(w, status, sftpErr)
 		return
 	}
 	var termErr *terminal.Error
