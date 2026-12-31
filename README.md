@@ -25,7 +25,7 @@ Dunlin 是一个面向个人 / 小型自托管场景的 Web 终端。核心理�
 | 后端：SFTP、监控采集、Agent API | SFTP 进行中；监控采集、Agent API 待开始 |
 | 前端：Tideline 界面 Demo 与设计系统 | 设计稿已完成，见 [`design/demo/`](./design/demo/) 与 [`DESIGN.md`](./DESIGN.md)；正式前端未开始 |
 | 前端：正式 React 实现 | 待开始（设计系统已就绪） |
-| Docker 镜像、Compose 与 GHCR 工作流 | 已提供（镜像当前只含 API，尚未内嵌前端；GHCR 尚未推送） |
+| Docker 镜像、Compose 与 GHCR 工作流 | 已启用：GitHub Actions 在推送到 `main` 时构建并推送 `ghcr.io/teemosun/dunlin`（当前仅 API、尚未内嵌前端） |
 
 ## 界面 Demo
 
