@@ -5,6 +5,7 @@
 #   docker compose up -d
 #
 # 敏感值只从外部环境（或未提交的 .env）注入，不要写进本文件。
+# 可直接复制仓库根目录的 .env.example 为 .env 后填写 DUNLIN_ENCRYPTION_KEY。
 
 services:
   dunlin:
