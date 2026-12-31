@@ -6,7 +6,8 @@ SQLite 持久化与迁移、环境变量配置、HTTP 安全基线、单管理�
 审计日志；主机/分组/排序/颜色/图标/备注、每主机默认终端设置、AES-256-GCM 加密且只写不读回的凭据、known_hosts 首次确认与变更拒绝、
 在线状态/延迟探测；支持密码、私钥（含口令）、跳板机/ProxyJump、SOCKS5/HTTP 出站的统一 SSH 连接服务层；
 服务端持有的 SSH 终端会话（断开自动挂起、重连自动接回、手动挂起/恢复、回放 + VT 快照恢复画面、应用层心跳与 SSH keepalive、
-终端 resize、大输出背压、会话列表/重命名/结束/清理、优雅退出处理）与终端 WebSocket 协议；SFTP 文件管理
+终端 resize、大输出背压、会话列表/重命名/结束/清理、优雅退出处理）与终端 WebSocket 协议，
+以及终端快速连接（不保存主机/凭据，A15 的终端形态）；SFTP 文件管理
 （目录浏览、流式上传、单文件 Range 断点续传下载、多选流式 zip、mkdir/rename/copy/move/delete/chmod、文本/图片/PDF 安全预览）
 与文件写操作审计；通过 SSH 定时采集的主机监控（CPU/内存/Swap/磁盘容量与 I/O/网络/负载/uptime/温度/进程数/Top N 进程，
 SQLite 存储、默认保留 1 年、失败退避、读取 API）；以及每个 Key 独立 7 项权限的 API Key 管理（完整密钥只在创建时显示一次、
@@ -242,8 +243,10 @@ MFA challenge 5 分钟有效、最多 5 次尝试；恢复码 10 个；请求体
 - **迁移内容（0002）**：`host_groups`、`hosts`（配置、凭据密文列、最近探测结果）、`known_hosts`。
 - **迁移内容（0003）**：`terminal_sessions`（终端会话元数据）。
 - **迁移内容（0004）**：`monitor_samples`、`monitor_processes`、`monitor_host_state`（主机监控，见“主机监控采集与保留”节）。
+- **迁移内容（0005）**：`api_keys`（API Key 元数据，见 5E 节）。
+- **迁移内容（0006）**：`terminal_sessions.quick`（标记不保存主机的快速连接会话；`host_id` 仍为 NULL，用于与“已保存主机后来被删除”的会话区分）。
 
-新增迁移示例：新建 `internal/database/migrations/0005_xxx.sql`，重启（或运行测试）即可自动应用。
+新增迁移示例：新建 `internal/database/migrations/0007_xxx.sql`，重启（或运行测试）即可自动应用。
 
 ### 备份 / 恢复
 
@@ -334,8 +337,8 @@ MFA challenge 5 分钟有效、最多 5 次尝试；恢复码 10 个；请求体
   稳定的 `code`/`message`（见 API.md 的结果码表）。结果写入 `last_probe`（`ok`、`latency_ms`、`error_code`、
   `checked_at`）供主机列表展示在线状态；主机配置或凭据变更会清空 `last_probe`。当前只有按需探测，没有后台定时探测。
 - `POST /api/v1/ssh/test`（快速连接）：使用请求中的目标、凭据、代理与可选跳板机（必须是已保存主机）发起连接，
-  **不保存**目标与凭据；同样先完成 known_hosts 校验与确认。该接口目前只做连通性与主机密钥验证；
-  终端快速连接所需的 TERM/环境变量等留给后续阶段。
+  **不保存**目标与凭据；同样先完成 known_hosts 校验与确认。该接口只做连通性与主机密钥验证，不打开会话；
+  终端形态使用 `POST /api/v1/terminal/sessions/quick`（见下文“终端快速连接”）。
 - 测试/探测本身不写审计（避免噪声）；主机、分组、凭据与 known_hosts 的变更会写审计。
 - 主机 `color`/`icon` 由前端解释（后端只校验长度与控制字符，不强制取值）；`notes` ≤ 4096 字符；
   `term` ≤ 64 字符；`env` 最多 64 项、值 ≤ 1024 字符、编码后 ≤ 16 KiB。`term`/`env` 供后续终端建立会话时设置。
@@ -357,8 +360,8 @@ MFA challenge 5 分钟有效、最多 5 次尝试；恢复码 10 个；请求体
 - 任何 attach 都会把会话（重新）置为 `running` 并自动接回同一 `session id`（刷新页面/关标签后仍可接回，B4）；同一
   会话只允许一个接入，新接入接管旧接入（旧连接关闭码 `4001`，B10 不做多标签同看）。
 - 迁移 `internal/database/migrations/0003_terminal_sessions.sql` 只持久化元数据：id、标题、主机快照
-  （名称/地址/端口/用户名/term）、大小、状态、结束原因与时间戳。**不持久化** SSH 连接、VT 屏幕、回滚、回放或任何输出，
-  也不持久化凭据。
+  （名称/地址/端口/用户名/term）、大小、状态、结束原因与时间戳；迁移 0006 追加 `quick` 标记（不保存主机的快速连接
+  会话）。**不持久化** SSH 连接、VT 屏幕、回滚、回放或任何输出，也不持久化凭据、私钥、口令、代理密码或 pending token。
 - 服务重启不恢复会话（B12 不做，不依赖 tmux）：启动时把仍为 `running`/`suspended` 的旧记录改写为
   `ended` + `end_reason=server_restart`；旧 id 不可再接回，只能从列表清理。
 
@@ -368,7 +371,20 @@ MFA challenge 5 分钟有效、最多 5 次尝试；恢复码 10 个；请求体
   （凭据解密、代理、跳板机、逐跳 known_hosts 校验与连接测试完全一致）。随后 `RequestPty(term, rows, cols)`、
   应用主机 `env`、`Shell()` 启动 login shell。创建失败返回稳定错误码（未信任主机密钥 `host_key_unverified`、
   指纹变化 `host_key_mismatch`、认证失败 `auth_failed` 等，映射见 API.md 错误码表），不会创建记录。
-  终端快速连接（不保存主机）尚未接入；当前只接受已保存主机的 `host_id`。
+  已保存主机的会话创建不返回 pending token（需先 `POST /hosts/{id}/test` + `trust`）。
+- 终端快速连接（`POST /api/v1/terminal/sessions/quick`，A15）：请求体与 `POST /ssh/test` 使用同一组目标/凭据/代理/
+  跳板机字段，另可带 `title`、`term`（默认 `xterm-256color`）、`cols`、`rows`。创建走同一 `hosts.DialQuick` 统一连接
+  路径（逐跳 known_hosts、代理、已保存跳板机），启动 PTY + login shell 后进入与已保存主机会话完全相同的生命周期
+  （列表/重命名/挂起/恢复/结束/删除、WebSocket 回放/快照/心跳/keepalive/resize/背压/关闭码）。快速连接**不写入**
+  `hosts` 或凭据，除管理员显式 `trust` 写入 `known_hosts` 外不产生任何持久数据：会话行 `host_id` 为 NULL、`quick=true`，
+  只存地址/端口/用户名/term 快照（`host_name` 是 `user@address:port` 的可读标签）；凭据只用于本次连接，不落库、
+  不进审计/日志/响应。快速连接没有
+  已保存主机的 `env` 设置（不带环境变量），`term` 默认 `xterm-256color` 且可按请求覆盖。
+  - 主机密钥：与 `POST /ssh/test` 一致，首次返回 `409 host_key_unverified` + `host_key`（观测值）+ `pending_token`
+    （只对快速连接生效；已保存主机创建保持不返回 token 的既有契约）；客户端调用 `POST /known-hosts/trust` 后重试创建
+    即可。指纹变化返回 `409 host_key_mismatch` + `host_key` + `expected`、无 token，且不能通过 trust 覆盖；跳板机的
+    密钥未确认时错误中的 `host_key` 指向实际失败的那一跳。鉴权/校验错误映射见 API.md 5B 节与错误码表。
+  - 快速连接会话计入 `DUNLIN_TERMINAL_MAX_SESSIONS`，服务重启不恢复（沿用 `server_restart` 清理）。
 - SSH 输出读取协程把原始字节依次送入：服务端 VT 模拟器 → 回放环形缓冲 → 当前浏览器接入队列。VT 模拟器产生的查询回应
   （光标位置、设备属性等）通过其输入管回写到 SSH stdin，保证远端程序拿到的终端行为一致。
 - 回放缓冲：每会话按字节有界的环形缓冲（`DUNLIN_TERMINAL_REPLAY_BYTES`，默认 2 MiB），保留最近原始输出；超出丢弃最旧
@@ -1015,8 +1031,15 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建（干净 checkout 得到占位页
    `close action=suspend|end`、远端 shell 退出（`shell_exited`）、心跳超时（关闭码 `4002` 并挂起）、SSH keepalive
    计数、最大会话数上限、会话列表状态过滤/重命名/结束/删除与审计、CSRF/Origin/未认证/未升级请求、
    服务优雅退出（关闭码 `4004` + `server_shutdown`）、重启不恢复（旧会话 409、残留活动行启动时改为
-   `ended/server_restart`）。`internal/terminal` 单测覆盖回放环、发送队列超时/关闭、初始帧顺序与标签、
-   快照内容/光标/备用屏幕/标题、标题与尺寸校验。
+   `ended/server_restart`）。`internal/app/terminal_quick_test.go` 用同样的真实 HTTP/WebSocket/进程内 SSH 覆盖快速连接：
+   首次创建返回 `409 host_key_unverified` + `host_key` + `pending_token`（不创建会话、不写 DB、不建主机）→
+   `POST /known-hosts/trust` → 重试成功；`host_key_mismatch`（带 `expected`、无 token、不可用 trust 覆盖）；
+   创建后 `host_id` 为 null、`quick=true`、目标快照/默认 term 正确，列表/重命名/挂起/恢复/结束/删除与 WebSocket
+   （回放/快照/实时输出/输入/resize/心跳）正常；缺凭据（`credential_missing`）、未知跳板机（404）、跳板机与代理互斥、
+   非法端口/term/cols/title、未认证/CSRF/Origin、`too_many_sessions`、Agent API 仍只接受已保存主机；
+   跳板机、仅请求的代理与带口令私钥路径；数据库行、审计、服务端日志与会话列表响应不含密码/私钥/口令/代理密码/pending
+   token；服务优雅退出 + 重启不恢复快速连接会话并正常清理。`internal/terminal` 单测覆盖回放环、发送队列超时/关闭、
+   初始帧顺序与标签、快照内容/光标/备用屏幕/标题、标题与尺寸校验、`quick` 在视图/记录间的传播。
   主机部分另外覆盖：主机与分组的增删改查/排序/整份替换、输入校验、跳板机环与 5 跳上限、在用跳板机禁止删除、
   凭据只写不读回与数据库密文、私钥格式/口令校验、凭据与代理密码在日志/审计/响应中不泄露、
   known_hosts 首次确认（未固定→pending token→trust→测试成功）、token 篡改与过期、密钥变化拒绝
@@ -1105,6 +1128,7 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建（干净 checkout 得到占位页
 | 终端 VT 模拟器 | `charm.land/cvt v1.1.0`（MIT） | 纯 Go；解析 ANSI/宽字符/备用屏幕/标题，可渲染带样式快照；是 deprecated 的 `charmbracelet/x/vt` 官方后继；不用 tmux（B12 不做） |
 | 终端 WebSocket 库 | `github.com/coder/websocket v1.8.17`（ISC） | 轻量、活跃维护、支持 Hijack 与并发写/关闭码；配合现有 `statusWriter` 的 `Hijack`/`Unwrap` |
 | 会话状态与持久化 | `running` / `suspended` / `ended` + `attached`；SQLite 只存元数据；启动时活动行改为 `ended/server_restart` | 浏览器只是窗口；输出/回放/VT 仅存在于内存；重启不恢复（B12），旧记录可查可清理（B11 不自动回收） |
+| 快速连接终端（A15） | 独立端点 `POST /terminal/sessions/quick`；复用 `hosts.DialQuick` 与 `terminal.Manager`；会话行 `host_id=NULL` + `quick=true`，只存地址/端口/用户名/term 快照；凭据只用于本次连接 | 不保存主机/凭据，也不把快速目标写进 hosts；与 `/ssh/test` 的校验/错误码/trust 流程一致；复用现有会话生命周期与 WebSocket 协议，不产生第二套实现；`quick` 持久列避免与“已删主机”的会话混淆 |
 | 画面恢复 | 回放环形缓冲（默认 2 MiB）+ 服务端 VT 快照；同一临界区生成 `hello`/回放/快照，随后才是实时输出 | 保证三者同一时刻、不丢不重；快照不依赖客户端已有状态 |
 | 单接入与接管 | 同一会话仅一个浏览器接入；新接入接管旧接入（旧连接 `4001`），旧断开不改变会话状态 | B10 不做多标签同看；刷新/重连竞态下不误挂起 |
 | 心跳 | 应用层 JSON `ping`/`pong` 15s + 看门狗 45s；SSH keepalive 15s/45s（含挂起会话） | 穿透中间层空闲超时；SSH 失联转为 `connection_lost` |
@@ -1150,9 +1174,11 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建（干净 checkout 得到占位页
   自动挂起；Agent 需自行响应 JSON `ping` 保活。
 - 审计查询：Agent API 与 Web 管理 API 都支持 `since`/`until`（RFC 3339）；保留期/清理仍未实现。Agent 纯读取不写审计，
   命令与 WS 接入/断开写审计；不记录命令文本、输出或终端数据。
-- 终端目前只支持**已保存主机**（`host_id`）；终端快速连接（不保存主机，A15 的终端形态）尚未接入。创建会话时若主机密钥
-  未信任或指纹变化，返回 `409 host_key_unverified` / `409 host_key_mismatch`（不返回 pending token，需先走
-  `POST /hosts/{id}/test` + `trust` 流程）。
+- 终端两种形态都可用：已保存主机（`POST /terminal/sessions`，`host_id`）与快速连接（`POST /terminal/sessions/quick`，
+  不保存主机/凭据）。已保存主机创建时若主机密钥未信任或指纹变化，仍返回 `409 host_key_unverified` /
+  `409 host_key_mismatch` 且**不返回** pending token（需先走 `POST /hosts/{id}/test` + `trust`）；快速连接则返回
+  `host_key` + `pending_token`（未信任）或 `host_key` + `expected`（指纹变化），以便没有已保存主机可测试时直接完成
+  trust 流程。快速连接不支持主机 `env` 设置，`term` 默认 `xterm-256color`、可按请求覆盖；快速会话不写入 hosts 表。
 - 同一终端会话只允许一个浏览器接入（B10 不做多标签同看）；新连接会接管旧连接（`4001`）。不支持只读分享（B15）、
   多人协作（B16）、广播输入（B17）、终端录制/回放文件（B14）。
 - 终端会话不做空闲回收/最长生命周期（B11 不做），也不在服务重启后恢复（B12 不做，不依赖 tmux）；重启只把残留活动记录
@@ -1166,7 +1192,8 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建（干净 checkout 得到占位页
 - `internal/terminal` 的背压宽限期（5s 慢消费者）与单帧写超时（10s）是内部常量，不是环境变量。
 - 主机在线状态目前只来自按需 `POST /hosts/{id}/test` 并写入 `last_probe`，没有后台定时探测/并发探测；
   延迟是 SSH 连接建立耗时，不是 ICMP/HTTP 延迟。
-- 快速连接接口（`POST /ssh/test`）只验证连通性与主机密钥，不保存目标/凭据，也不接受 TERM/环境变量。
+- `POST /ssh/test` 只验证连通性与主机密钥，不保存目标/凭据，也不接受 TERM/环境变量；终端快速连接用
+  `POST /terminal/sessions/quick`（可带 `term`，不支持 `env`）。
 - 无主机搜索/收藏/最近使用（D3）、无 `~/.ssh/config` 导入/JSON 导出（D7）、无批量编辑/克隆（D8）、
   无凭据独立复用（D4）、无 SSH 证书/Agent 转发/端口转发（本期不做）。
 - known_hosts 只保存一个密钥/地址（以主机当前协商到的算法为准）；没有“按算法多密钥”或 hashed known_hosts；

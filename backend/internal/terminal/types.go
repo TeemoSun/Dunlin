@@ -13,6 +13,8 @@ package terminal
 import (
 	"time"
 
+	"github.com/teemosun/dunlin/backend/internal/hostkey"
+	"github.com/teemosun/dunlin/backend/internal/hosts"
 	"github.com/teemosun/dunlin/backend/internal/termstore"
 )
 
@@ -101,6 +103,14 @@ const (
 type Error struct {
 	Code    string
 	Message string
+	// HostKey, Expected and PendingToken are set for host_key_unverified and
+	// host_key_mismatch of a quick-connect session so the client can show the
+	// fingerprint and, for an unverified key, complete the usual known-hosts
+	// trust flow. Saved-host session creation keeps the older behaviour of
+	// returning only Code/Message (no pending token).
+	HostKey      *hostkey.Info
+	Expected     *hostkey.Info
+	PendingToken string
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
@@ -145,6 +155,19 @@ type CreateInput struct {
 	Rows   int    `json:"rows"`
 }
 
+// QuickCreateInput is the POST /api/v1/terminal/sessions/quick request body.
+// It embeds the same QuickInput used by POST /api/v1/ssh/test (address, port,
+// username, auth_type, password/private_key/passphrase, jump_host_id and the
+// outbound proxy fields). Credentials are used for this connection only and
+// are never written to the session row, audit log or logs.
+type QuickCreateInput struct {
+	hosts.QuickInput
+	Title string `json:"title"`
+	Term  string `json:"term"`
+	Cols  int    `json:"cols"`
+	Rows  int    `json:"rows"`
+}
+
 // RenameInput is the PUT /api/v1/terminal/sessions/{id} request body.
 type RenameInput struct {
 	Title string `json:"title"`
@@ -165,14 +188,17 @@ type SnapshotInfo struct {
 // contains terminal output, credentials or SSH connection details beyond the
 // frozen host snapshot.
 type SessionView struct {
-	ID         string     `json:"id"`
-	Title      string     `json:"title"`
-	HostID     *int64     `json:"host_id"`
-	HostName   string     `json:"host_name"`
-	Address    string     `json:"address"`
-	Port       int        `json:"port"`
-	Username   string     `json:"username"`
-	Term       string     `json:"term"`
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	HostID   *int64 `json:"host_id"`
+	HostName string `json:"host_name"`
+	Address  string `json:"address"`
+	Port     int    `json:"port"`
+	Username string `json:"username"`
+	Term     string `json:"term"`
+	// Quick is true only for quick-connect sessions (no saved host). It is
+	// omitted for saved-host sessions so existing responses are unchanged.
+	Quick      bool       `json:"quick,omitempty"`
 	Cols       int        `json:"cols"`
 	Rows       int        `json:"rows"`
 	State      string     `json:"state"`

@@ -8,6 +8,7 @@ import (
 
 	"charm.land/cvt"
 
+	"github.com/teemosun/dunlin/backend/internal/hosts"
 	"github.com/teemosun/dunlin/backend/internal/termstore"
 )
 
@@ -217,5 +218,21 @@ func TestViewFromRecord(t *testing.T) {
 	v := viewFromRecord(rec)
 	if v.WSURL != "/api/v1/terminal/sessions/abc/ws" || v.Attached || v.EndReason != EndShellExited {
 		t.Fatalf("view = %+v", v)
+	}
+	if v.Quick {
+		t.Fatal("saved-host record must not be marked quick")
+	}
+	rec.Quick = true
+	if v := viewFromRecord(rec); !v.Quick {
+		t.Fatal("quick flag lost in viewFromRecord")
+	}
+}
+
+func TestQuickTitle(t *testing.T) {
+	if got := quickTitle(hosts.QuickTarget{Address: "192.0.2.10", Port: 22, Username: "deploy"}); got != "deploy@192.0.2.10:22" {
+		t.Errorf("IPv4 quick title = %q", got)
+	}
+	if got := quickTitle(hosts.QuickTarget{Address: "2001:db8::1", Port: 2222, Username: "deploy"}); got != "deploy@[2001:db8::1]:2222" {
+		t.Errorf("IPv6 quick title = %q", got)
 	}
 }

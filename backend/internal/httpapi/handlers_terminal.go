@@ -42,6 +42,24 @@ func (s *Server) handleCreateTerminalSession(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusCreated, view)
 }
 
+// handleCreateQuickTerminalSession starts a terminal session for an unsaved
+// target. It reuses the same Manager and the same unified quick-connect path
+// (hosts.DialQuick) as POST /ssh/test: nothing about the target or its
+// credentials is persisted, and the session row has host_id NULL.
+func (s *Server) handleCreateQuickTerminalSession(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in terminal.QuickCreateInput
+	if err := decodeJSON(w, r, &in); err != nil {
+		s.writeRequestError(w, r, err)
+		return
+	}
+	view, err := s.terminal.CreateQuick(r.Context(), in, terminalActor(p, s.meta(r)))
+	if err != nil {
+		s.writeRequestError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, view)
+}
+
 func (s *Server) handleGetTerminalSession(w http.ResponseWriter, r *http.Request, _ *auth.Principal) {
 	view, err := s.terminal.Get(r.Context(), r.PathValue("id"))
 	if err != nil {

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -214,6 +216,7 @@ func viewFromRecord(r termstore.Record) SessionView {
 		ID:         r.ID,
 		Title:      r.Title,
 		HostID:     r.HostID,
+		Quick:      r.Quick,
 		HostName:   r.HostName,
 		Address:    r.Address,
 		Port:       r.Port,
@@ -269,31 +272,34 @@ func (m *Manager) recordAudit(actor Actor, action, targetID string, details map[
 	}
 }
 
+// targetSpec describes the non-secret target snapshot and settings used to
+// start a session. Saved-host sessions and quick-connect sessions both reduce
+// to this shape so that the PTY, shell, persistence and goroutine setup stay
+// in one code path.
+type targetSpec struct {
+	HostID   *int64
+	Quick    bool
+	HostName string
+	Address  string
+	Port     int
+	Username string
+	Term     string
+	Env      map[string]string
+}
+
 // Create dials the host through the unified SSH path and starts a shell with a
 // PTY. The returned session is running and ready for a WebSocket attachment.
 func (m *Manager) Create(ctx context.Context, in CreateInput, actor Actor) (SessionView, error) {
 	if in.HostID <= 0 {
 		return SessionView{}, newError(CodeValidation, "host_id is required and must be a positive host id.")
 	}
-	cols, rows, err := normalizeSize(in.Cols, in.Rows)
+	cols, rows, title, err := m.validateCreate(in.Title, in.Cols, in.Rows)
 	if err != nil {
-		return SessionView{}, newError(CodeValidation, err.Error())
+		return SessionView{}, err
 	}
-	title, err := normalizeTitle(in.Title, false)
-	if err != nil {
-		return SessionView{}, newError(CodeValidation, err.Error())
+	if err := m.checkCapacity(); err != nil {
+		return SessionView{}, err
 	}
-
-	m.mu.Lock()
-	if m.shuttingDown {
-		m.mu.Unlock()
-		return SessionView{}, errShuttingDown()
-	}
-	if len(m.live) >= m.maxSessions {
-		m.mu.Unlock()
-		return SessionView{}, newError(CodeTooManySessions, "Too many live terminal sessions; end or delete one first.")
-	}
-	m.mu.Unlock()
 
 	// Host lookup and SSH dial use the request context only for the connection
 	// attempt; the session itself outlives the HTTP request.
@@ -309,17 +315,29 @@ func (m *Manager) Create(ctx context.Context, in CreateInput, actor Actor) (Sess
 	if err != nil {
 		var ce *hosts.ConnectionError
 		if errors.As(err, &ce) {
+			// Saved-host sessions keep their existing contract: the error
+			// carries the result code and message but no host-key details or
+			// pending token (use POST /hosts/{id}/test first).
 			return SessionView{}, &Error{Code: ce.Code, Message: ce.Message}
 		}
 		return SessionView{}, err
 	}
 
-	s, err := m.startSession(ctx, host, conn, title, cols, rows)
+	hostID := host.ID
+	spec := targetSpec{
+		HostID:   &hostID,
+		HostName: host.Name,
+		Address:  host.Address,
+		Port:     host.Port,
+		Username: host.Username,
+		Term:     host.Term,
+		Env:      host.Env,
+	}
+	s, err := m.startSession(ctx, spec, conn, title, cols, rows)
 	if err != nil {
 		return SessionView{}, err
 	}
-	actorCopy := actor
-	m.recordAudit(actorCopy, audit.ActionTerminalCreated, s.id, map[string]any{
+	m.recordAudit(actor, audit.ActionTerminalCreated, s.id, map[string]any{
 		"host_id":   host.ID,
 		"host_name": host.Name,
 		"title":     title,
@@ -327,13 +345,149 @@ func (m *Manager) Create(ctx context.Context, in CreateInput, actor Actor) (Sess
 	return s.view(), nil
 }
 
+// CreateQuick dials an unsaved target through DialQuick (the same unified
+// path, per-hop known_hosts verification, proxy and saved jump host as
+// POST /ssh/test) and starts a shell with a PTY. Nothing about the target or
+// its credentials is written to the database: the session row has host_id
+// NULL and quick=true and stores only the target snapshot (address, port,
+// username, term). The request credentials live in memory for the connection
+// attempt and are dropped afterwards.
+//
+// A host_key_unverified error carries the observed key and a pending token
+// (like POST /ssh/test) so the client can confirm it with
+// POST /known-hosts/trust and retry. A host_key_mismatch error carries the
+// observed and expected keys and never a token.
+func (m *Manager) CreateQuick(ctx context.Context, in QuickCreateInput, actor Actor) (SessionView, error) {
+	term, err := hosts.NormalizeTerm(in.Term)
+	if err != nil {
+		return SessionView{}, newError(CodeValidation, err.Error())
+	}
+	cols, rows, title, err := m.validateCreate(in.Title, in.Cols, in.Rows)
+	if err != nil {
+		return SessionView{}, err
+	}
+	// Validate with the shared quick-connect rules before checking capacity or
+	// dialing. This maps the validation errors that have a more specific
+	// terminal meaning (missing credential, unknown jump host) and checks the
+	// jump chain with the same code as POST /ssh/test.
+	target, err := m.hosts.ValidateQuick(ctx, in.QuickInput)
+	if err != nil {
+		return SessionView{}, quickError(err)
+	}
+	if err := m.checkCapacity(); err != nil {
+		return SessionView{}, err
+	}
+
+	conn, err := m.hosts.DialQuick(ctx, in.QuickInput)
+	if err != nil {
+		return SessionView{}, quickError(err)
+	}
+
+	if title == "" {
+		title = quickTitle(target)
+	}
+	spec := targetSpec{
+		Quick:    true,
+		HostName: quickTitle(target),
+		Address:  target.Address,
+		Port:     target.Port,
+		Username: target.Username,
+		Term:     term,
+	}
+	s, err := m.startSession(ctx, spec, conn, title, cols, rows)
+	if err != nil {
+		return SessionView{}, err
+	}
+	m.recordAudit(actor, audit.ActionTerminalCreated, s.id, map[string]any{
+		"host_id":   nil,
+		"host_name": spec.HostName,
+		"address":   spec.Address,
+		"port":      spec.Port,
+		"username":  spec.Username,
+		"title":     title,
+		"quick":     true,
+	})
+	return s.view(), nil
+}
+
+// quickTitle builds the display label for a quick session. There is no saved
+// host name, so the label is the target's user@address:port rather than a
+// fabricated name.
+func quickTitle(t hosts.QuickTarget) string {
+	return t.Username + "@" + net.JoinHostPort(t.Address, strconv.Itoa(t.Port))
+}
+
+// quickError converts errors from the shared quick-connect path into the
+// terminal domain error, preserving host-key details and the pending token.
+func quickError(err error) error {
+	var missing *hosts.QuickCredentialMissing
+	if errors.As(err, &missing) {
+		return newError(CodeCredentialMissing, missing.Validation.Message)
+	}
+	var jumpMissing *hosts.JumpHostMissing
+	if errors.As(err, &jumpMissing) {
+		return newError(CodeNotFound, jumpMissing.Validation.Message)
+	}
+	var ce *hosts.ConnectionError
+	if errors.As(err, &ce) {
+		return &Error{
+			Code:         ce.Code,
+			Message:      ce.Message,
+			HostKey:      ce.HostKey,
+			Expected:     ce.Expected,
+			PendingToken: ce.PendingToken,
+		}
+	}
+	var hostErr *hosts.Error
+	if errors.As(err, &hostErr) {
+		switch hostErr.Code {
+		case hosts.CodeValidation:
+			return newError(CodeValidation, hostErr.Message)
+		case hosts.CodeNotFound:
+			return newError(CodeNotFound, hostErr.Message)
+		default:
+			return &Error{Code: hostErr.Code, Message: hostErr.Message}
+		}
+	}
+	return err
+}
+
+// validateCreate validates the title and initial size shared by both create
+// endpoints.
+func (m *Manager) validateCreate(rawTitle string, inCols, inRows int) (int, int, string, error) {
+	cols, rows, err := normalizeSize(inCols, inRows)
+	if err != nil {
+		return 0, 0, "", newError(CodeValidation, err.Error())
+	}
+	title, err := normalizeTitle(rawTitle, false)
+	if err != nil {
+		return 0, 0, "", newError(CodeValidation, err.Error())
+	}
+	return cols, rows, title, nil
+}
+
+// checkCapacity rejects a new session when the server is shutting down or at
+// the live-session limit. It is a fast pre-check; startSession re-checks under
+// the lock when the session is registered.
+func (m *Manager) checkCapacity() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.shuttingDown {
+		return errShuttingDown()
+	}
+	if len(m.live) >= m.maxSessions {
+		return newError(CodeTooManySessions, "Too many live terminal sessions; end or delete one first.")
+	}
+	return nil
+}
+
 // startSession opens the SSH session, PTY and shell, registers the session and
 // starts its goroutines. On failure the SSH connection is closed.
-func (m *Manager) startSession(ctx context.Context, host hosts.HostView, conn *sshconn.Conn, title string, cols, rows int) (*session, error) {
+func (m *Manager) startSession(ctx context.Context, spec targetSpec, conn *sshconn.Conn, title string, cols, rows int) (*session, error) {
 	sshSess, err := conn.Client.NewSession()
 	if err != nil {
 		_ = conn.Close()
-		m.logger.Error("open ssh session failed", "host_id", host.ID, "error", err)
+		m.logger.Error("open ssh session failed", "host_id", spec.HostID, "error", err)
 		return nil, newError(CodeConnectionFailed, "Could not open a shell session on the host.")
 	}
 	fail := func(code, message string) (*session, error) {
@@ -341,12 +495,12 @@ func (m *Manager) startSession(ctx context.Context, host hosts.HostView, conn *s
 		_ = conn.Close()
 		return nil, newError(code, message)
 	}
-	for _, k := range slices.Sorted(maps.Keys(host.Env)) {
-		if err := sshSess.Setenv(k, host.Env[k]); err != nil {
-			m.logger.Debug("terminal setenv failed", "host_id", host.ID, "name", k, "error", err)
+	for _, k := range slices.Sorted(maps.Keys(spec.Env)) {
+		if err := sshSess.Setenv(k, spec.Env[k]); err != nil {
+			m.logger.Debug("terminal setenv failed", "host_id", spec.HostID, "name", k, "error", err)
 		}
 	}
-	if err := sshSess.RequestPty(host.Term, rows, cols, ssh.TerminalModes{}); err != nil {
+	if err := sshSess.RequestPty(spec.Term, rows, cols, ssh.TerminalModes{}); err != nil {
 		return fail(CodeConnectionFailed, "Could not allocate a pseudo-terminal on the host.")
 	}
 	stdin, err := sshSess.StdinPipe()
@@ -371,13 +525,18 @@ func (m *Manager) startSession(ctx context.Context, host hosts.HostView, conn *s
 
 	s := newSession(m, id, now, emu)
 	s.title = title
-	hostID := host.ID
-	s.hostID = &hostID
-	s.hostName = host.Name
-	s.address = host.Address
-	s.port = host.Port
-	s.username = host.Username
-	s.term = host.Term
+	var hostID *int64
+	if spec.HostID != nil {
+		idCopy := *spec.HostID
+		hostID = &idCopy
+	}
+	s.hostID = hostID
+	s.quick = spec.Quick
+	s.hostName = spec.HostName
+	s.address = spec.Address
+	s.port = spec.Port
+	s.username = spec.Username
+	s.term = spec.Term
 	s.cols, s.rows = cols, rows
 	s.sshConn = conn
 	s.sshSess = sshSess
@@ -387,12 +546,13 @@ func (m *Manager) startSession(ctx context.Context, host hosts.HostView, conn *s
 	rec := &termstore.Record{
 		ID:        id,
 		Title:     title,
-		HostID:    &hostID,
-		HostName:  host.Name,
-		Address:   host.Address,
-		Port:      host.Port,
-		Username:  host.Username,
-		Term:      host.Term,
+		HostID:    hostID,
+		Quick:     spec.Quick,
+		HostName:  spec.HostName,
+		Address:   spec.Address,
+		Port:      spec.Port,
+		Username:  spec.Username,
+		Term:      spec.Term,
 		Cols:      cols,
 		Rows:      rows,
 		State:     StateRunning,

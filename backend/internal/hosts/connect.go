@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/teemosun/dunlin/backend/internal/hostkey"
@@ -194,6 +195,9 @@ func (s *Service) prepareQuick(ctx context.Context, in QuickInput) (sshconn.Targ
 		if in.PrivateKey != "" || in.Passphrase != "" {
 			return target, validationError("a password credential must not include private_key or passphrase")
 		}
+		if in.Password == "" {
+			return target, &QuickCredentialMissing{Validation: validationError("password is required")}
+		}
 		if err := validateSecret(in.Password, "password", true); err != nil {
 			return target, validationError(err.Error())
 		}
@@ -201,6 +205,9 @@ func (s *Service) prepareQuick(ctx context.Context, in QuickInput) (sshconn.Targ
 	case "private_key":
 		if in.Password != "" {
 			return target, validationError("a private_key credential must not include password")
+		}
+		if strings.TrimSpace(in.PrivateKey) == "" {
+			return target, &QuickCredentialMissing{Validation: validationError("private_key is required")}
 		}
 		key, err := normalizePrivateKey(in.PrivateKey)
 		if err != nil {
@@ -233,7 +240,7 @@ func (s *Service) prepareQuick(ctx context.Context, in QuickInput) (sshconn.Targ
 		}
 		jump, err := s.store.GetHost(ctx, *in.JumpHostID)
 		if errors.Is(err, hoststore.ErrNotFound) {
-			return target, validationError("jump host does not exist")
+			return target, &JumpHostMissing{Validation: validationError("jump host does not exist")}
 		}
 		if err != nil {
 			return target, err
@@ -251,6 +258,33 @@ func (s *Service) prepareQuick(ctx context.Context, in QuickInput) (sshconn.Targ
 		target.Jump = &jumpTarget
 	}
 	return target, nil
+}
+
+// QuickTarget is the normalized, validated description of an unsaved
+// connection target. It carries no credentials and can be used for session
+// metadata.
+type QuickTarget struct {
+	Address  string
+	Port     int
+	Username string
+	AuthType string
+}
+
+// ValidateQuick validates an unsaved connection target with the same rules as
+// POST /ssh/test and DialQuick and returns its normalized non-secret fields
+// without dialing. Callers that go on to connect still use DialQuick so that
+// the host-key and credential handling stays in one place.
+func (s *Service) ValidateQuick(ctx context.Context, in QuickInput) (QuickTarget, error) {
+	target, err := s.prepareQuick(ctx, in)
+	if err != nil {
+		return QuickTarget{}, err
+	}
+	return QuickTarget{
+		Address:  target.Address,
+		Port:     target.Port,
+		Username: target.Username,
+		AuthType: target.Auth.Type,
+	}, nil
 }
 
 // DialQuick opens an authenticated SSH connection to an unsaved target. The

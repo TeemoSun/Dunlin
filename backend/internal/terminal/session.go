@@ -27,6 +27,7 @@ type session struct {
 	mu          sync.Mutex
 	title       string
 	hostID      *int64
+	quick       bool
 	hostName    string
 	address     string
 	port        int
@@ -97,6 +98,7 @@ func (s *session) viewLocked() SessionView {
 		ID:         s.id,
 		Title:      s.title,
 		HostID:     s.hostID,
+		Quick:      s.quick,
 		HostName:   s.hostName,
 		Address:    s.address,
 		Port:       s.port,

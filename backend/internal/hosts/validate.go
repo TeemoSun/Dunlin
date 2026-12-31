@@ -134,6 +134,11 @@ func normalizeTerm(raw string) (string, error) {
 	return term, nil
 }
 
+// NormalizeTerm validates and normalizes a TERM value with the same rules as
+// host input. Quick terminal sessions use it to accept an optional term while
+// defaulting to xterm-256color.
+func NormalizeTerm(raw string) (string, error) { return normalizeTerm(raw) }
+
 func normalizeEnv(env map[string]string) (map[string]string, error) {
 	out := make(map[string]string, len(env))
 	if len(env) > maxEnvEntries {

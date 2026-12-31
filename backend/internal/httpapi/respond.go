@@ -245,6 +245,31 @@ func writeSFTPError(w http.ResponseWriter, status int, err *sftp.Error) {
 	}{Error: detail})
 }
 
+// terminalHostKeyView is the host-key shape in terminal host-key errors. It
+// has the same fields as the SFTP and test-result views.
+type terminalHostKeyView = sftpHostKeyView
+
+type terminalErrorDetail struct {
+	Code         string               `json:"code"`
+	Message      string               `json:"message"`
+	HostKey      *terminalHostKeyView `json:"host_key,omitempty"`
+	Expected     *terminalHostKeyView `json:"expected,omitempty"`
+	PendingToken string               `json:"pending_token,omitempty"`
+}
+
+// writeTerminalHostKeyError renders a terminal domain error that carries a
+// host key. Only quick-connect session creation produces one today; saved-host
+// session creation keeps returning the plain error body.
+func (s *Server) writeTerminalHostKeyError(w http.ResponseWriter, status int, err *terminal.Error) {
+	detail := terminalErrorDetail{Code: err.Code, Message: err.Message}
+	detail.HostKey = hostKeyViewForSFTP(err.HostKey, false)
+	detail.Expected = hostKeyViewForSFTP(err.Expected, true)
+	detail.PendingToken = err.PendingToken
+	writeJSON(w, status, struct {
+		Error terminalErrorDetail `json:"error"`
+	}{Error: detail})
+}
+
 func hostKeyViewForSFTP(info *hostkey.Info, trusted bool) *sftpHostKeyView {
 	if info == nil {
 		return nil
@@ -355,6 +380,14 @@ func (s *Server) writeRequestError(w http.ResponseWriter, r *http.Request, err e
 				"request_id", requestIDFrom(r.Context()),
 				"code", termErr.Code,
 			)
+		}
+		if termErr.HostKey != nil || termErr.Expected != nil || termErr.PendingToken != "" {
+			// Quick-connect terminal creation returns the same host-key detail
+			// shape as SFTP (and the same values as POST /ssh/test), so the
+			// client can show the fingerprint and complete the trust flow
+			// without a saved host to test.
+			s.writeTerminalHostKeyError(w, status, termErr)
+			return
 		}
 		writeError(w, status, termErr.Code, termErr.Message)
 		return

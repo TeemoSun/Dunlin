@@ -249,7 +249,7 @@ func (s *Service) validateJumpChain(ctx context.Context, jumpID *int64, selfID i
 		}
 		h, err := s.store.GetHost(ctx, *cur)
 		if errors.Is(err, hoststore.ErrNotFound) {
-			return validationError("jump host does not exist")
+			return &JumpHostMissing{Validation: validationError("jump host does not exist")}
 		}
 		if err != nil {
 			return err

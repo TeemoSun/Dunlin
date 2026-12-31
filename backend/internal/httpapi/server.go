@@ -197,6 +197,7 @@ func (s *Server) routes() {
 
 	m.HandleFunc("GET /api/v1/terminal/sessions", s.requireAuth(s.handleListTerminalSessions))
 	m.HandleFunc("POST /api/v1/terminal/sessions", s.requireAuth(s.handleCreateTerminalSession))
+	m.HandleFunc("POST /api/v1/terminal/sessions/quick", s.requireAuth(s.handleCreateQuickTerminalSession))
 	m.HandleFunc("GET /api/v1/terminal/sessions/{id}", s.requireAuth(s.handleGetTerminalSession))
 	m.HandleFunc("PUT /api/v1/terminal/sessions/{id}", s.requireAuth(s.handleRenameTerminalSession))
 	m.HandleFunc("DELETE /api/v1/terminal/sessions/{id}", s.requireAuth(s.handleDeleteTerminalSession))
