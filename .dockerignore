@@ -1,0 +1,46 @@
+# 版本控制与本地工作区
+.git
+.gitignore
+.github
+.impeccable
+.agents
+.idea
+.vscode
+.DS_Store
+
+# 非构建内容
+design
+docs
+PRODUCT.md
+README.md
+AGENTS.md
+
+# 本地数据、数据库、日志与临时文件
+data
+backend/data
+**/data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+.tmp
+tmp
+coverage.out
+*.test
+
+# 环境变量与本地密钥（绝不进入构建上下文）
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+
+# 构建产物与依赖（当前阶段不需要 Node；保留给以后的前端构建）
+backend/bin
+backend/dunlin
+bin
+dist
+node_modules
+**/node_modules
+**/dist

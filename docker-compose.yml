@@ -1,0 +1,39 @@
+# Dunlin 部署示例（当前阶段仅 API 服务）。
+#
+# 用法：
+#   export DUNLIN_ENCRYPTION_KEY="$(cat /path/to/dunlin-key)"   # 必填，见 docs/deployment.md
+#   docker compose up -d
+#
+# 敏感值只从外部环境（或未提交的 .env）注入，不要写进本文件。
+
+services:
+  dunlin:
+    image: ${DUNLIN_IMAGE:-ghcr.io/teemosun/dunlin:latest}
+    restart: unless-stopped
+    # 只发布到宿主机回环地址，由 Nginx / Caddy / Lucky 等反向代理提供 HTTPS。
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      # 必填：32 字节加密主密钥（Base64 或 64 位 hex）。缺少时 compose 直接报错，
+      # 不会以空密钥启动。
+      DUNLIN_ENCRYPTION_KEY: ${DUNLIN_ENCRYPTION_KEY:?set DUNLIN_ENCRYPTION_KEY}
+      DUNLIN_DATA_DIR: /data
+      # 以下按需取消注释；完整列表见 backend/README.md。
+      # DUNLIN_LOG_LEVEL: info
+      # DUNLIN_PUBLIC_URL: https://dunlin.example.com
+      # DUNLIN_TRUSTED_PROXIES: 172.18.0.0/16
+      # DUNLIN_COOKIE_SECURE: auto
+      # DUNLIN_SETUP_TOKEN: replace-with-at-least-16-characters
+      # DUNLIN_SESSION_TTL: 168h
+    volumes:
+      # SQLite 数据库与 WAL/SHM 都在 /data。命名卷的实际名称固定为 dunlin-data。
+      - data:/data
+      # 若改用 bind mount，请先把宿主机目录交给容器用户（uid/gid 10001）：
+      # - ./data:/data
+    # 给后端 10s 的优雅退出留出余量（默认 stop 超时也是 10s，容易刚好被 SIGKILL）。
+    stop_grace_period: 20s
+    # 镜像自带 HEALTHCHECK（GET /healthz），这里无需重复声明。
+
+volumes:
+  data:
+    name: dunlin-data
