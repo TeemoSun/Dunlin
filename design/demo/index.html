@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dunlin — Terminal</title>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var params = new URLSearchParams(window.location.search);
+      var requested = params.get("theme");
+      var stored = null;
+      try { stored = window.localStorage.getItem("dunlin-demo-theme"); } catch (error) {}
+      var system = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      var theme = requested === "light" || requested === "dark" ? requested : (stored === "light" || stored === "dark" ? stored : system);
+      root.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg class="svg-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-mark" viewBox="0 0 28 28">
+        <circle cx="14" cy="14" r="8.6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-dasharray="41.2 12.84" transform="rotate(-58 14 14)"/>
+        <circle cx="14" cy="14" r="2.35" fill="currentColor"/>
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24">
+        <path d="M12 5v14M5 12h14"/>
+      </symbol>
+      <symbol id="i-x" viewBox="0 0 24 24">
+        <path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>
+      </symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24">
+        <path d="M4 7h16M4 12h16M4 17h16"/>
+      </symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24">
+        <path d="M3.6 7.1a2 2 0 0 1 2-2h3.6l2.1 2.4h7.1a2 2 0 0 1 2 2v7.6a2 2 0 0 1-2 2H5.6a2 2 0 0 1-2-2Z"/>
+      </symbol>
+      <symbol id="i-folder-plus" viewBox="0 0 24 24">
+        <path d="M3.6 7.1a2 2 0 0 1 2-2h3.6l2.1 2.4h7.1a2 2 0 0 1 2 2v7.6a2 2 0 0 1-2 2H5.6a2 2 0 0 1-2-2Z"/>
+        <path d="M12 11.4v5.2M9.4 14h5.2"/>
+      </symbol>
+      <symbol id="i-file" viewBox="0 0 24 24">
+        <path d="M7 3.8h6.1L18 8.7v10.3a1.2 1.2 0 0 1-1.2 1.2H7.2A1.2 1.2 0 0 1 6 19V5a1.2 1.2 0 0 1 1-1.2Z"/>
+        <path d="M13 4v4.8h4.8"/>
+      </symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24">
+        <path d="M12 15.2V4.6M8.2 8.4l3.8-3.8 3.8 3.8M5 14.8v3.2a1.8 1.8 0 0 0 1.8 1.8h10.4a1.8 1.8 0 0 0 1.8-1.8v-3.2"/>
+      </symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3.4"/>
+        <path d="M12 3v2.1M12 18.9V21M3 12h2.1M18.9 12H21M5.6 5.6l1.5 1.5M16.9 16.9l1.5 1.5M18.4 5.6l-1.5 1.5M7.1 16.9l-1.5 1.5"/>
+      </symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24">
+        <path d="M20 14.4A8.4 8.4 0 0 1 9.6 4 8.4 8.4 0 1 0 20 14.4Z"/>
+      </symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24">
+        <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+        <circle cx="12" cy="12" r="3"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <div class="rail-backdrop" id="railBackdrop" aria-hidden="true"></div>
+
+  <div class="app">
+    <aside class="rail" id="rail" aria-label="Hosts">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 28 28" aria-hidden="true"><use href="#i-mark"></use></svg>
+        <span class="brand-word">dunlin</span>
+      </div>
+
+      <div class="rail-section">
+        <div class="rail-heading">
+          <span>Hosts</span>
+          <span class="rail-count">5</span>
+        </div>
+
+        <div class="host-group">
+          <div class="host-group-title">Home</div>
+          <ul class="host-list">
+            <li class="host is-active" aria-current="true">
+              <span class="host-dot is-online" aria-hidden="true"></span>
+              <span class="host-copy">
+                <span class="host-name">atlas</span>
+                <span class="host-address">teemo@atlas.lan</span>
+              </span>
+              <span class="host-latency">12 ms</span>
+            </li>
+            <li class="host">
+              <span class="host-dot is-online" aria-hidden="true"></span>
+              <span class="host-copy">
+                <span class="host-name">pier-02</span>
+                <span class="host-address">teemo@pier-02.lan</span>
+              </span>
+              <span class="host-latency">34 ms</span>
+            </li>
+            <li class="host is-offline">
+              <span class="host-dot" aria-hidden="true"></span>
+              <span class="host-copy">
+                <span class="host-name">shore</span>
+                <span class="host-address">teemo@shore.lan</span>
+              </span>
+              <span class="host-latency">2d ago</span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="host-group">
+          <div class="host-group-title">Cloud</div>
+          <ul class="host-list">
+            <li class="host">
+              <span class="host-dot is-online" aria-hidden="true"></span>
+              <span class="host-copy">
+                <span class="host-name">edge-01</span>
+                <span class="host-address">ops@edge-01.fra</span>
+              </span>
+              <span class="host-latency">48 ms</span>
+            </li>
+            <li class="host">
+              <span class="host-dot is-online" aria-hidden="true"></span>
+              <span class="host-copy">
+                <span class="host-name">build-02</span>
+                <span class="host-address">ci@build-02.fra</span>
+              </span>
+              <span class="host-latency">22 ms</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <footer class="rail-footer">
+        <div class="account">
+          <span class="avatar" aria-hidden="true">T</span>
+          <span class="account-copy">
+            <span class="account-name">teemo</span>
+            <span class="account-role">admin</span>
+          </span>
+          <button class="rail-icon-button" type="button" aria-label="Settings" title="Settings">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-settings"></use></svg>
+          </button>
+        </div>
+        <div class="rail-demo">Synthetic demo data</div>
+      </footer>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="host-head">
+          <button class="icon-button mobile-menu" id="menuButton" type="button" aria-label="Show hosts" aria-expanded="false" aria-controls="rail">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-menu"></use></svg>
+          </button>
+          <div class="host-id">
+            <div class="host-title-row">
+              <span class="status-dot is-online" aria-hidden="true"></span>
+              <h1 class="host-title">atlas</h1>
+            </div>
+            <p class="host-sub">teemo@atlas.lan <span class="sep">·</span> ed25519</p>
+          </div>
+        </div>
+
+        <div class="host-actions">
+          <div class="mode-switch" role="tablist" aria-label="Host views">
+            <button class="mode-button is-active" type="button" role="tab" id="mode-terminal" aria-controls="view-terminal" aria-selected="true" data-mode="terminal">Terminal</button>
+            <button class="mode-button" type="button" role="tab" id="mode-files" aria-controls="view-files" aria-selected="false" data-mode="files">Files</button>
+            <button class="mode-button" type="button" role="tab" id="mode-monitor" aria-controls="view-monitor" aria-selected="false" data-mode="monitor">Monitor</button>
+          </div>
+          <span class="conn-status">
+            <span class="status-dot is-online" aria-hidden="true"></span>
+            12 ms
+          </span>
+          <button class="icon-button" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle color theme">
+            <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sun"></use></svg>
+            <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-moon"></use></svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="view" id="view-terminal" role="tabpanel" aria-labelledby="mode-terminal" data-view="terminal">
+        <div class="session-tabs">
+          <div class="tab-list" role="tablist" aria-label="Terminal sessions">
+            <button class="session-tab is-active" type="button" role="tab" id="tab-main" aria-controls="panel-main" aria-selected="true" data-session="main">
+              <svg class="tab-mark" viewBox="0 0 28 28" aria-hidden="true"><use href="#i-mark"></use></svg>
+              <span>main</span>
+              <svg class="tab-close icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"></use></svg>
+            </button>
+            <button class="session-tab" type="button" role="tab" id="tab-logs" aria-controls="panel-logs" aria-selected="false" data-session="logs">
+              <span class="status-dot is-online" aria-hidden="true"></span>
+              <span>logs</span>
+              <svg class="tab-close icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"></use></svg>
+            </button>
+          </div>
+          <button class="icon-button tab-add" type="button" aria-label="New session" title="New session">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"></use></svg>
+          </button>
+        </div>
+
+        <div class="terminal-frame">
+          <div class="session-panel" id="panel-main" role="tabpanel" aria-labelledby="tab-main" data-session-panel="main">
+            <div class="rejoin-bar" role="status">
+              <div class="rejoin-main">
+                <svg class="rejoin-mark" viewBox="0 0 28 28" aria-hidden="true"><use href="#i-mark"></use></svg>
+                <span class="rejoin-title">Session rejoined</span>
+                <span class="rejoin-detail">browser away 2m 14s · scrollback restored</span>
+              </div>
+              <time class="rejoin-time" datetime="2026-12-31T14:32:08+08:00">14:32:08</time>
+            </div>
+            <pre class="terminal" tabindex="0" role="region" aria-label="Terminal — atlas, session main">Last login: Wed Dec 31 09:41:12 2026 from 192.168.5.24
+<span class="p-user">teemo</span><span class="p-dim">@</span><span class="p-host">atlas</span><span class="p-dim">:</span><span class="p-path">~</span><span class="p-dim">$</span> docker compose ps
+<span class="out-dim">NAME       IMAGE                             STATUS       PORTS</span>
+<span class="out-name">forgejo</span>    codeberg.org/forgejo/forgejo:13   <span class="out-ok">Up 9 days</span>    <span class="out-dim">127.0.0.1:3000->3000/tcp</span>
+<span class="out-name">minio</span>      minio/minio:latest                <span class="out-ok">Up 9 days</span>    <span class="out-dim">127.0.0.1:9000->9000/tcp</span>
+<span class="out-name">postgres</span>   postgres:17.2                     <span class="out-ok">Up 9 days</span>    <span class="out-dim">5432/tcp</span>
+<span class="out-name">traefik</span>    traefik:v3.5                      <span class="out-ok">Up 9 days</span>    <span class="out-dim">0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp</span>
+
+<span class="p-user">teemo</span><span class="p-dim">@</span><span class="p-host">atlas</span><span class="p-dim">:</span><span class="p-path">~</span><span class="p-dim">$</span> journalctl -u forgejo --since "5 min ago" -f
+<span class="out-time">Dec 31 14:29:52</span> <span class="out-dim">atlas</span> <span class="out-unit">forgejo[4182]</span>: <span class="out-info">[I]</span> mirror sync started (11 repos)
+<span class="out-time">Dec 31 14:30:07</span> <span class="out-dim">atlas</span> <span class="out-unit">forgejo[4182]</span>: <span class="out-info">[I]</span> mirror: harbor/api updated
+<span class="out-time">Dec 31 14:30:12</span> <span class="out-dim">atlas</span> <span class="out-unit">forgejo[4182]</span>: <span class="out-info">[I]</span> mirror: harbor/web updated
+<span class="out-time">Dec 31 14:30:19</span> <span class="out-dim">atlas</span> <span class="out-unit">forgejo[4182]</span>: <span class="out-info">[I]</span> mirror sync finished in 27.4s
+
+<span class="p-user">teemo</span><span class="p-dim">@</span><span class="p-host">atlas</span><span class="p-dim">:</span><span class="p-path">~</span><span class="p-dim">$</span> df -h /srv
+<span class="out-dim">Filesystem      Size  Used Avail Use% Mounted on</span>
+/dev/sdb1       3.6T  1.2T  2.3T  35% /srv
+
+<span class="p-user">teemo</span><span class="p-dim">@</span><span class="p-host">atlas</span><span class="p-dim">:</span><span class="p-path">~</span><span class="p-dim">$</span> docker stats --no-stream
+<span class="out-dim">NAME       CPU %     MEM USAGE / LIMIT        NET I/O</span>
+<span class="out-name">forgejo</span>    1.24%     248MiB / 2GiB            <span class="out-dim">84.2MB / 12.1MB</span>
+<span class="out-name">minio</span>      0.31%     84MiB / 512MiB           <span class="out-dim">1.2MB / 3.4MB</span>
+<span class="out-name">postgres</span>   0.08%     132MiB / 1GiB            <span class="out-dim">22.4MB / 18.9MB</span>
+<span class="out-name">traefik</span>    0.12%     36MiB / 256MiB           <span class="out-dim">412MB / 389MB</span>
+
+<span class="p-user">teemo</span><span class="p-dim">@</span><span class="p-host">atlas</span><span class="p-dim">:</span><span class="p-path">~</span><span class="p-dim">$</span> restic snapshots --latest 3
+<span class="out-dim">ID        Time                 Host    Tags        Paths</span>
+<span class="out-info">c4e8b2d7</span>  2026-12-31 03:02:11  <span class="out-dim">atlas   auto        </span>/srv
+<span class="out-info">7f1a9c30</span>  2026-12-30 03:01:47  <span class="out-dim">atlas   auto        </span>/srv
+<span class="out-info">8b2f0a11</span>  2026-12-29 03:01:20  <span class="out-dim">atlas   auto        </span>/srv
+
+<span class="p-user">teemo</span><span class="p-dim">@</span><span class="p-host">atlas</span><span class="p-dim">:</span><span class="p-path">~</span><span class="p-dim">$</span> <span class="cursor" aria-hidden="true"></span></pre>
+          </div>
+
+          <div class="session-panel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" data-session-panel="logs" hidden>
+            <pre class="terminal" tabindex="0" role="region" aria-label="Terminal — atlas, session logs"><span class="p-user">teemo</span><span class="p-dim">@</span><span class="p-host">atlas</span><span class="p-dim">:</span><span class="p-path">~</span><span class="p-dim">$</span> journalctl -fu traefik.service
+<span class="out-time">Dec 31 14:25:01</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: level=info msg="Configuration loaded from file: /etc/traefik/traefik.yml"
+<span class="out-time">Dec 31 14:26:00</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: 192.168.5.24 "GET /healthz" 200 2 "kube-probe/1.34" 1ms
+<span class="out-time">Dec 31 14:27:00</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: 192.168.5.24 "GET /healthz" 200 2 "kube-probe/1.34" 1ms
+<span class="out-time">Dec 31 14:27:31</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: level=info msg="Router added" entryPointName=websecure
+<span class="out-time">Dec 31 14:28:02</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: 10.0.0.8 ops "GET /api/health" 200 47 "curl/8.12.1" 2ms
+<span class="out-time">Dec 31 14:28:34</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: 192.168.5.24 "GET /" 200 1584 "Mozilla/5.0" 7ms
+<span class="out-time">Dec 31 14:29:00</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: 192.168.5.24 "GET /healthz" 200 2 "kube-probe/1.34" 1ms
+<span class="out-time">Dec 31 14:29:41</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: 10.0.0.8 ops "GET /api/health" 200 47 "curl/8.12.1" 2ms
+<span class="out-time">Dec 31 14:30:00</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: 192.168.5.24 "GET /healthz" 200 2 "kube-probe/1.34" 1ms
+<span class="out-time">Dec 31 14:30:20</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: 192.168.5.24 "GET /assets/index-B3xJ6f.css" 200 21534 "Mozilla/5.0" 3ms
+<span class="out-time">Dec 31 14:30:58</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: 10.0.0.8 ops "GET /api/health" 200 47 "curl/8.12.1" 2ms
+<span class="out-time">Dec 31 14:31:00</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: 192.168.5.24 "GET /healthz" 200 2 "kube-probe/1.34" 1ms
+<span class="out-time">Dec 31 14:31:19</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: level=info msg="Server configured" entryPointName=websecure
+<span class="out-time">Dec 31 14:31:42</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: 10.0.0.8 ops "GET /api/health" 200 47 "curl/8.12.1" 2ms
+<span class="out-time">Dec 31 14:32:03</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: 192.168.5.24 "GET /" 200 1584 "Mozilla/5.0" 7ms
+<span class="out-time">Dec 31 14:32:08</span> <span class="out-dim">atlas</span> <span class="out-unit">traefik[1841]</span>: level=info msg="TLS certificate renewed" domains=["atlas.lan"]
+
+<span class="p-user">teemo</span><span class="p-dim">@</span><span class="p-host">atlas</span><span class="p-dim">:</span><span class="p-path">~</span><span class="p-dim">$</span> <span class="cursor" aria-hidden="true"></span></pre>
+          </div>
+
+          <div class="mobile-keys" aria-label="Terminal keys">
+            <button type="button">Esc</button>
+            <button type="button">Ctrl</button>
+            <button type="button">Tab</button>
+            <button type="button" aria-label="Up arrow">↑</button>
+            <button type="button" aria-label="Down arrow">↓</button>
+            <button type="button" aria-label="Left arrow">←</button>
+            <button type="button" aria-label="Right arrow">→</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-files" role="tabpanel" aria-labelledby="mode-files" data-view="files" hidden>
+        <div class="view-toolbar">
+          <nav class="crumbs" aria-label="Current path">
+            <span>atlas</span><span class="crumb-sep">/</span><span>srv</span><span class="crumb-sep">/</span><span class="crumb-current">backups</span>
+          </nav>
+          <div class="toolbar-actions">
+            <button class="button" type="button">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder-plus"></use></svg>
+              New folder
+            </button>
+            <button class="button button-primary" type="button">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-upload"></use></svg>
+              Upload
+            </button>
+          </div>
+        </div>
+
+        <div class="data-panel">
+          <div class="table-scroll">
+            <table class="file-table">
+              <caption class="visually-hidden">Files in /srv/backups on atlas</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col" class="col-size">Size</th>
+                  <th scope="col" class="col-modified">Modified</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon folder" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"></use></svg>restore</span></td>
+                  <td class="col-size">—</td>
+                  <td class="col-modified">Dec 28 03:00</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>atlas-2026-12-31.tar.zst</span></td>
+                  <td class="col-size">2.4 GB</td>
+                  <td class="col-modified">Dec 31 03:02</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>atlas-2026-12-30.tar.zst</span></td>
+                  <td class="col-size">2.4 GB</td>
+                  <td class="col-modified">Dec 30 03:01</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>atlas-2026-12-29.tar.zst</span></td>
+                  <td class="col-size">2.3 GB</td>
+                  <td class="col-modified">Dec 29 03:01</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>atlas-2026-12-28.tar.zst</span></td>
+                  <td class="col-size">2.3 GB</td>
+                  <td class="col-modified">Dec 28 03:00</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>atlas-2026-12-27.tar.zst</span></td>
+                  <td class="col-size">2.3 GB</td>
+                  <td class="col-modified">Dec 27 03:00</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>atlas-2026-12-26.tar.zst</span></td>
+                  <td class="col-size">2.2 GB</td>
+                  <td class="col-modified">Dec 26 03:00</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>atlas-2026-12-25.tar.zst</span></td>
+                  <td class="col-size">2.2 GB</td>
+                  <td class="col-modified">Dec 25 03:00</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>atlas-2026-12-24.tar.zst</span></td>
+                  <td class="col-size">2.2 GB</td>
+                  <td class="col-modified">Dec 24 03:00</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>atlas-2026-12-23.tar.zst</span></td>
+                  <td class="col-size">2.1 GB</td>
+                  <td class="col-modified">Dec 23 03:00</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>atlas-2026-12-22.tar.zst</span></td>
+                  <td class="col-size">2.1 GB</td>
+                  <td class="col-modified">Dec 22 03:00</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>atlas-2026-12-21.tar.zst</span></td>
+                  <td class="col-size">2.1 GB</td>
+                  <td class="col-modified">Dec 21 03:00</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>atlas-2026-12-20.tar.zst</span></td>
+                  <td class="col-size">2.0 GB</td>
+                  <td class="col-modified">Dec 20 03:00</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>atlas-2026-12-19.tar.zst</span></td>
+                  <td class="col-size">2.0 GB</td>
+                  <td class="col-modified">Dec 19 03:00</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>atlas-2026-12-18.tar.zst</span></td>
+                  <td class="col-size">2.0 GB</td>
+                  <td class="col-modified">Dec 18 03:00</td>
+                </tr>
+                <tr>
+                  <td><span class="file-name"><svg class="icon file-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file"></use></svg>restic.log</span></td>
+                  <td class="col-size">184 KB</td>
+                  <td class="col-modified">Dec 31 03:02</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="view monitor-view" id="view-monitor" role="tabpanel" aria-labelledby="mode-monitor" data-view="monitor" hidden>
+        <div class="view-toolbar monitor-toolbar">
+          <div class="monitor-heading">
+            <h2 class="view-title">Host signals</h2>
+            <p class="view-meta"><span id="rangeCaption">Last 60 minutes</span> <span class="sep">·</span> Sampled every 60s <span class="sep">·</span> retained 1 year</p>
+          </div>
+          <div class="range-switch" role="group" aria-label="Time range">
+            <button class="range-button is-active" type="button" aria-pressed="true" data-range="1h">1h</button>
+            <button class="range-button" type="button" aria-pressed="false" data-range="24h">24h</button>
+            <button class="range-button" type="button" aria-pressed="false" data-range="7d">7d</button>
+          </div>
+        </div>
+
+        <div class="monitor-layout">
+          <section class="signal-panel" aria-label="Host signal history">
+            <div class="signal-board">
+              <div class="signal-row" data-signal="cpu">
+                <div class="signal-label">
+                  <span class="signal-name"><span class="signal-dot" aria-hidden="true"></span>CPU</span>
+                  <span class="signal-unit">usage %</span>
+                </div>
+                <div class="signal-plot">
+                  <svg class="signal-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                    <line class="signal-grid" x1="25" y1="0" x2="25" y2="100"></line>
+                    <line class="signal-grid" x1="50" y1="0" x2="50" y2="100"></line>
+                    <line class="signal-grid" x1="75" y1="0" x2="75" y2="100"></line>
+                    <line class="signal-grid" x1="0" y1="50" x2="100" y2="50"></line>
+                    <line class="signal-baseline" x1="0" y1="100" x2="100" y2="100"></line>
+                    <path class="signal-area"></path>
+                    <path class="signal-line"></path>
+                  </svg>
+                </div>
+                <div class="signal-readout">
+                  <span class="signal-number">18<span class="signal-suffix">%</span></span>
+                  <span class="signal-note">peak 76%</span>
+                </div>
+              </div>
+
+              <div class="signal-row" data-signal="memory">
+                <div class="signal-label">
+                  <span class="signal-name"><span class="signal-dot" aria-hidden="true"></span>Memory</span>
+                  <span class="signal-unit">used GB</span>
+                </div>
+                <div class="signal-plot">
+                  <svg class="signal-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                    <line class="signal-grid" x1="25" y1="0" x2="25" y2="100"></line>
+                    <line class="signal-grid" x1="50" y1="0" x2="50" y2="100"></line>
+                    <line class="signal-grid" x1="75" y1="0" x2="75" y2="100"></line>
+                    <line class="signal-grid" x1="0" y1="50" x2="100" y2="50"></line>
+                    <line class="signal-baseline" x1="0" y1="100" x2="100" y2="100"></line>
+                    <path class="signal-area"></path>
+                    <path class="signal-line"></path>
+                  </svg>
+                </div>
+                <div class="signal-readout">
+                  <span class="signal-number">5.6<span class="signal-suffix">GB</span></span>
+                  <span class="signal-note">of 7.6 GB</span>
+                </div>
+              </div>
+
+              <div class="signal-row" data-signal="network">
+                <div class="signal-label">
+                  <span class="signal-name"><span class="signal-dot" aria-hidden="true"></span>Network</span>
+                  <span class="signal-unit">inbound MB/s</span>
+                </div>
+                <div class="signal-plot">
+                  <svg class="signal-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                    <line class="signal-grid" x1="25" y1="0" x2="25" y2="100"></line>
+                    <line class="signal-grid" x1="50" y1="0" x2="50" y2="100"></line>
+                    <line class="signal-grid" x1="75" y1="0" x2="75" y2="100"></line>
+                    <line class="signal-grid" x1="0" y1="50" x2="100" y2="50"></line>
+                    <line class="signal-baseline" x1="0" y1="100" x2="100" y2="100"></line>
+                    <path class="signal-area"></path>
+                    <path class="signal-line"></path>
+                  </svg>
+                </div>
+                <div class="signal-readout">
+                  <span class="signal-number">1.9<span class="signal-suffix">MB/s</span></span>
+                  <span class="signal-note">out 0.3 MB/s</span>
+                </div>
+              </div>
+
+              <div class="signal-axis-row">
+                <span></span>
+                <div class="signal-axis" id="signalAxis" aria-hidden="true">
+                  <span>13:32</span><span>13:47</span><span>14:02</span><span>14:17</span><span>14:32</span>
+                </div>
+                <span></span>
+              </div>
+            </div>
+          </section>
+
+          <div class="monitor-bottom">
+            <section class="side-panel process-panel">
+              <div class="panel-head">
+                <h3 class="panel-title">Top processes</h3>
+                <span class="panel-meta">by CPU</span>
+              </div>
+              <ol class="process-list">
+                <li class="process-row"><span class="process-name">restic</span><span class="process-bar" aria-hidden="true"><i style="width: 100%"></i></span><span class="process-cpu">4.8%</span><span class="process-mem">142 MB</span></li>
+                <li class="process-row"><span class="process-name">forgejo</span><span class="process-bar" aria-hidden="true"><i style="width: 67%"></i></span><span class="process-cpu">3.2%</span><span class="process-mem">248 MB</span></li>
+                <li class="process-row"><span class="process-name">postgres</span><span class="process-bar" aria-hidden="true"><i style="width: 46%"></i></span><span class="process-cpu">2.2%</span><span class="process-mem">132 MB</span></li>
+                <li class="process-row"><span class="process-name">minio</span><span class="process-bar" aria-hidden="true"><i style="width: 29%"></i></span><span class="process-cpu">1.4%</span><span class="process-mem">84 MB</span></li>
+                <li class="process-row"><span class="process-name">traefik</span><span class="process-bar" aria-hidden="true"><i style="width: 13%"></i></span><span class="process-cpu">0.6%</span><span class="process-mem">36 MB</span></li>
+                <li class="process-row"><span class="process-name">dockerd</span><span class="process-bar" aria-hidden="true"><i style="width: 8%"></i></span><span class="process-cpu">0.4%</span><span class="process-mem">62 MB</span></li>
+                <li class="process-row"><span class="process-name">sshd</span><span class="process-bar" aria-hidden="true"><i style="width: 4%"></i></span><span class="process-cpu">0.2%</span><span class="process-mem">14 MB</span></li>
+              </ol>
+            </section>
+
+            <section class="side-panel facts-panel">
+              <div class="panel-head">
+                <h3 class="panel-title">Now</h3>
+                <span class="panel-meta">14:31</span>
+              </div>
+              <dl class="fact-grid">
+                <div class="fact"><dt>Load avg</dt><dd>0.42 / 0.38 / 0.31</dd></div>
+                <div class="fact"><dt>Disk /srv</dt><dd>35% · 1.2 / 3.6 TB</dd></div>
+                <div class="fact"><dt>Disk I/O</dt><dd>12.4 MB/s</dd></div>
+                <div class="fact"><dt>Swap</dt><dd>0.4 / 2.0 GB</dd></div>
+                <div class="fact"><dt>Temp</dt><dd>46 °C</dd></div>
+                <div class="fact"><dt>Processes</dt><dd>187</dd></div>
+                <div class="fact"><dt>Uptime</dt><dd>21d 4h</dd></div>
+                <div class="fact"><dt>Last sample</dt><dd>14:31</dd></div>
+              </dl>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
