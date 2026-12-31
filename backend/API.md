@@ -3,8 +3,8 @@
 > 适用范围：BT1「后端基础与认证」+ BT2「主机、凭据与 SSH 连接」+ BT3「终端会话保活与 WebSocket」+ BT4「SFTP 文件管理」+
 > BT5「监控采集与保留」+ BT6「API Key 管理与 Agent API（主机/会话/终端交互/一次性命令/SFTP/监控读取/审计读取）」。
 > 当前暴露认证、会话、TOTP、审计查询、主机/分组/凭据/known_hosts、SSH 连接测试与快速连接、终端会话 REST 接口与
-> 终端 WebSocket、SFTP 文件浏览/上传/下载/操作/预览接口、主机监控读取接口（5D）、API Key 管理与 Agent API（5E，
-> 含 SFTP 与监控读取）、健康检查。实现与本文不一致时以实现为准并请提 issue/修正文档。
+> 终端 WebSocket（含不保存主机的终端快速连接，A15）、SFTP 文件浏览/上传/下载/操作/预览接口、主机监控读取接口（5D）、
+> API Key 管理与 Agent API（5E，含 SFTP 与监控读取）、健康检查。实现与本文不一致时以实现为准并请提 issue/修正文档。
 >
 > API 路径全部为 `/api/v1/...`，另有 `/healthz` 与同源提供的前端页面及静态资源（见 5.0）。基地址即部署访问源
 > （如 `https://dunlin.example.com`）。子路径部署（`BASE_PATH`）不支持。
@@ -35,6 +35,10 @@
 - **SFTP 主机密钥错误**：与终端不同，SFTP 的 `host_key_unverified` / `host_key_mismatch` 错误体中额外带
   `host_key`、`expected` 与 `pending_token`（结构同 5A.6 的测试结果），前端可直接展示指纹并调用
   `POST /api/v1/known-hosts/trust` 完成确认，无需先调用主机测试接口。
+- **终端快速连接主机密钥错误**：`POST /api/v1/terminal/sessions/quick` 的 `host_key_unverified` / `host_key_mismatch`
+  错误体与 SFTP 同形（`error.host_key`、`error.expected`、`error.pending_token`；未信任时带观测值 + token，指纹变化时带
+  观测值与已固定值且**无** token）。已保存主机的 `POST /api/v1/terminal/sessions` 保持原契约：错误体只有
+  `code`/`message`，不带主机密钥信息或 token，需先调用 `POST /hosts/{id}/test`。两组端点均保持 HTTP 409，见 5B.3。
 - **安全响应头**：每个响应都带 `Content-Security-Policy`、`X-Content-Type-Options: nosniff`、
   `X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Permissions-Policy`、
   `Cross-Origin-Opener-Policy: same-origin`、`Cross-Origin-Resource-Policy: same-origin`、
@@ -133,9 +137,9 @@
 | 409 | `session_ended` | 终端会话已结束（`POST /suspend`、`/resume` 或 WebSocket 握手） |
 | 409 | `session_active` | 删除终端会话时该会话仍处于运行中/已挂起；需先结束 |
 | 409 | `too_many_sessions` | 运行中 + 已挂起的终端会话达到 `DUNLIN_TERMINAL_MAX_SESSIONS` |
-| 409 | `host_key_unverified` | 创建终端会话时目标（或跳板机）主机密钥尚未固定；先用 `POST /hosts/{id}/test` 取得 pending token 并确认 |
-| 409 | `host_key_mismatch` | 创建终端会话时目标（或跳板机）主机密钥与已固定指纹不一致；连接被拒绝 |
-| 409 | `credential_missing` | 创建终端会话时主机缺少所需 `auth_type` 的凭据 |
+| 409 | `host_key_unverified` | 创建终端会话时目标（或跳板机）主机密钥尚未固定。已保存主机：先用 `POST /hosts/{id}/test` 取得 pending token 并确认；快速连接（`/terminal/sessions/quick`）：错误体直接带 `host_key` 与 `pending_token`，调用 `POST /known-hosts/trust` 后重试创建 |
+| 409 | `host_key_mismatch` | 创建终端会话时目标（或跳板机）主机密钥与已固定指纹不一致；连接被拒绝。快速连接错误体带 `host_key` 与 `expected`（无 token），不能用 trust 覆盖，需先删除旧固定记录 |
+| 409 | `credential_missing` | 创建终端会话时主机缺少所需 `auth_type` 的凭据（包括快速连接未提供 `password` / `private_key`） |
 | 502 | `auth_failed` | 创建终端会话时 SSH 服务器拒绝凭据 |
 | 502 | `connection_failed` | 创建终端会话时 TCP/代理/跳板机/握手失败、超时或无法启动 shell |
 | 502 | `credential_unreadable` / `private_key_invalid` / `private_key_passphrase_required` | 创建终端会话时已存凭据无法解密或私钥异常 |
@@ -688,6 +692,8 @@ Go 服务把构建后的 React 单页应用嵌入二进制并同源提供；行�
 - 200 + `TestResult`。不会创建或修改主机、凭据；`known_hosts` 的确认仍通过 `POST /known-hosts/trust` 完成。
 - 错误：400 `validation_error` / `invalid_request`（地址/端口/用户名/凭据/代理/jump 不存在或组合非法）；
   401；403；413；415。连接失败同样以 200 + `ok:false` 返回。
+- 本接口只验证连通性与主机密钥，不打开终端会话；需要不保存主机的真实终端时使用
+  `POST /api/v1/terminal/sessions/quick`（5B.3），它使用同一 `QuickInput` 与同一 trust 流程。
 
 ### 5A.7 安全说明
 
@@ -728,7 +734,8 @@ Go 服务把构建后的 React 单页应用嵌入二进制并同源提供；行�
 - **服务重启不恢复会话**：SSH 连接、VT 屏幕、回滚与回放都只在内存中。启动时任何仍为 `running`/`suspended` 的数据库记录会被
   改写为 `ended` + `end_reason=server_restart`；旧 `session id` 不会再出现在可接入列表中。
 - 会话元数据（标题、主机快照、大小、状态、结束原因、时间戳）持久化在 SQLite（迁移 `0003_terminal_sessions.sql`）；
-  **不持久化**终端输出、回放缓冲、VT 内容或任何凭据。
+  迁移 `0006_terminal_quick_sessions.sql` 追加 `quick` 标记。**不持久化**终端输出、回放缓冲、VT 内容或任何凭据、
+  私钥、口令、代理密码、pending token。
 
 ### 5B.2 会话对象（`Session`）
 
@@ -759,6 +766,11 @@ Go 服务把构建后的 React 单页应用嵌入二进制并同源提供；行�
 - `title`：默认取主机名，可通过 `PUT` 重命名（1–100 字符、去首尾空白、不允许控制字符）。
 - `host_id`/`host_name`/`address`/`port`/`username`/`term`：创建时的主机快照；之后修改或删除主机**不会**影响已建立的会话
   （删除主机时 `host_id` 变为 `null`，其它字段保持）。`host_name`/`address` 不包含任何凭据。
+- `quick`：可选布尔字段，仅在快速连接会话（`POST /terminal/sessions/quick`）的响应中为 `true`；已保存主机会话省略该字段
+  （等价于 `false`），保持既有响应不变。快速连接会话同时满足 `host_id: null`；已保存主机的 `host_id` 因主机被删除而变为
+  `null` 时 `quick` 仍省略。客户端可以直接用 `quick === true` 或 `host_id === null` 区分。
+- 快速连接会话的 `host_name` 是 `user@address:port` 的可读标签（没有已保存主机名，不编造名称）；`title` 缺省取该标签，
+  可重命名。
 - `attached`：当前是否有浏览器 WebSocket 接入；`attached_at`：本次或最近一次接入的开始时间（未接入过为 `null`）。
 - `end_reason` 仅在 `ended` 时非空；`ended_at` 仅在 `ended` 时非空。
 - `ws_url` 恒为相对路径（不含凭据、不含查询串）；需配合会话 Cookie 与 `Origin` 使用。
@@ -794,7 +806,63 @@ Go 服务把构建后的 React 单页应用嵌入二进制并同源提供；行�
   502 `auth_failed` / `connection_failed` / `credential_unreadable` / `private_key_invalid` / `private_key_passphrase_required`；
   503 `server_shutting_down`。
 - 创建成功写审计 `terminal.session.created`；失败不写审计。
-- 目前仅支持已保存主机；终端快速连接（不保存主机，A15 的终端形态）尚未接入。
+- 已保存主机会话不返回 pending token（见上）；终端快速连接见下一节。
+
+#### `POST /api/v1/terminal/sessions/quick` — 创建快速连接终端会话（不保存主机）
+
+- 请求体（`Content-Type: application/json`，拒绝未知字段；上限 1 MiB）。字段与 `POST /api/v1/ssh/test` 的 `QuickInput`
+  相同，另加会话可选项：
+
+  ```json
+  {
+    "address": "192.168.1.10", "port": 22, "username": "admin",
+    "auth_type": "password", "password": "...",
+    "jump_host_id": null,
+    "proxy_type": "none", "proxy_host": "", "proxy_port": 0,
+    "proxy_username": "", "proxy_password": "",
+    "title": "", "term": "", "cols": 80, "rows": 24
+  }
+  ```
+
+  - `address` / `port` / `username` / `auth_type` / 凭据 / `jump_host_id` / `proxy_*`：与 `/ssh/test` 使用同一套
+    `hosts.QuickInput` 校验与统一连接层 `hosts.DialQuick`（目标、跳板链逐跳 `known_hosts` 校验、代理、凭据）；目标必须
+    提供 `auth_type`（默认 `password`）所需凭据，否则 `credential_missing`。`jump_host_id` 必须引用已保存主机且与出站
+    代理互斥，跳板链最多 5 跳，规则同主机输入。
+  - `title`：可选，缺省/空为 `user@address:port` 标签；1–100 字符。
+  - `term`：可选，缺省 `xterm-256color`；规则同主机 `term`（最多 64 字符、不含空白/控制字符）。
+  - `cols` / `rows`：可选，默认 80 × 24，范围 1–1000。
+  - **不保存**：不创建/修改 `hosts`、凭据或 `known_hosts`（除管理员显式 `trust` 外）；请求中的密码/私钥/口令/代理密码
+    只用于本次连接，不写入会话行、审计、日志或任何响应；会话行 `host_id` 为 `null`、`quick=true`，只保存地址/端口/
+    用户名/term 快照。快速连接没有已保存主机的 `env` 设置（不发送环境变量）。
+- 成功 201 + `Session`（`state=running`、`attached=false`、`host_id=null`、`quick=true`）。与已保存主机一样立即分配 PTY
+  并启动 login shell；实际画面在 WebSocket 接入时通过回放 + 快照恢复。之后所有会话操作（列表/详情/重命名/挂起/恢复/
+  结束/删除、WebSocket 接入/回放/快照/心跳/keepalive/resize/背压/关闭码）与已保存主机会话完全相同。
+- **主机密钥流程（首次确认 → 信任 → 重试）**：快速连接没有已保存主机可先测试，因此本接口在首次遇到未固定的
+  `host:port`（目标或跳板机）时返回 `409 host_key_unverified`，错误体带观测到的 `host_key`（`host_key`、`algorithm`、
+  `fingerprint_sha256`、`public_key`、`trusted:false`）与 `pending_token`，且**不创建会话/不写数据库**：
+
+  ```json
+  {"error":{"code":"host_key_unverified","message":"SSH host key for 192.168.1.10:22 is not trusted yet (fingerprint SHA256:...)",
+   "host_key":{"host_key":"192.168.1.10:22","algorithm":"ssh-ed25519","fingerprint_sha256":"SHA256:...",
+               "public_key":"ssh-ed25519 AAAA...","trusted":false},
+   "pending_token":"<opaque token>"}}
+  ```
+
+  客户端展示指纹让管理员确认，调用 `POST /api/v1/known-hosts/trust`（`{"token":"<pending_token>"}`），然后**重试同一
+  创建请求**即可成功。跳板机密钥未确认时 `host_key.host_key` 指向实际失败的那一跳，token 也对应它；逐跳确认后重试即可。
+  指纹变化返回 `409 host_key_mismatch`，错误体带 `host_key`（观测值，`trusted:false`）与 `expected`（已固定值，
+  `trusted:true`），**无** `pending_token`；不能用 trust 覆盖，需先 `DELETE /api/v1/known-hosts/{id}` 再重新确认。
+  该流程与 `POST /api/v1/ssh/test` 完全一致：也可以先用 `/ssh/test` 走完 trust，再调用本接口创建。
+- 错误：400 `validation_error`（地址/端口/用户名/term/标题/凭据/代理格式或组合非法）/ `invalid_request` /
+  `request_too_large` / `unsupported_media_type`；401 `unauthenticated`；403 `csrf_failed` / `origin_not_allowed`；
+  404 `not_found`（`jump_host_id` 不存在）；409 `too_many_sessions` / `host_key_unverified` / `host_key_mismatch` /
+  `credential_missing`；502 `auth_failed` / `connection_failed` / `private_key_invalid` /
+  `private_key_passphrase_required` / `credential_unreadable`；503 `server_shutting_down`。未认证、CSRF/Origin 与请求体
+  限制与其他管理 API 一致。Agent API 不提供快速连接端点（仍只接受已保存主机的 `host_id`）。
+- 创建成功写审计 `terminal.session.created`（与已保存主机同名动作），`details` 含 `host_id: null`、`quick: true`、
+  `address`、`port`、`username`、`host_name`、`title` 等非秘密信息；**不记录**密码/私钥/口令/代理密码/pending token。
+  失败（含主机密钥未确认/不匹配、校验失败、认证失败）不写审计。其余会话动作沿用既有审计动作与字段。
+- 快速连接会话计入 `DUNLIN_TERMINAL_MAX_SESSIONS`；服务重启不恢复（沿用 `server_restart` 清理），已结束记录可删除。
 
 #### `GET /api/v1/terminal/sessions/{id}`
 
@@ -974,10 +1042,15 @@ Go 服务把构建后的 React 单页应用嵌入二进制并同源提供；行�
 - WebSocket 只接受登录会话 Cookie + 同源 `Origin`；不把会话令牌/CSRF token 放入 URL 或子协议；不支持跨源。
 - 终端输入/输出、回放与快照只存在于内存与 WebSocket 帧中，不写入数据库、日志或审计；`slog` 访问日志只记录 WS 握手请求
   （路径、状态、耗时），不记录帧内容。
-- 会话记录只保存主机名/地址/端口/用户名/term 等非敏感快照；不保存密码、私钥、口令或代理凭据。
-- 审计只记录会话生命周期事件与原因/标题/主机信息，不记录终端数据。
-- 创建会话复用 `hosts.DialHost` 的凭据解密、代理、跳板机与**逐跳 known_hosts 校验**；未信任/指纹变化的主机在创建前被拒绝
-  （与连接测试相同的稳定结果码）。
+- 会话记录只保存主机名/地址/端口/用户名/term 等非敏感快照；不保存密码、私钥、口令或代理凭据。快速连接也没有
+  任何凭据列：请求凭据只在内存中用于本次连接。
+- 审计只记录会话生命周期事件与原因/标题/主机信息，不记录终端数据，也不记录快速连接的密码/私钥/口令/代理密码/pending
+  token（`terminal.session.created` 只带地址/端口/用户名等非秘密信息）。
+- 创建会话复用 `hosts.DialHost`（已保存主机）或 `hosts.DialQuick`（快速连接）的凭据解密、代理、跳板机与**逐跳
+  known_hosts 校验**；未信任/指纹变化的目标在创建前被拒绝（与连接测试相同的稳定结果码）。快速连接首次信任流程由
+  `pending_token` + `POST /known-hosts/trust` 完成，指纹变化不能通过 trust 覆盖。
+- 快速连接不创建/修改 `hosts` 与凭据，`host_id` 为 `null`；`PUT/POST` 会话操作与 WebSocket 对快速连接同样
+  完全复用（无独立实现）。
 - 同一会话仅一个接入；新接入接管旧接入时旧连接收到 `4001`，不会出现两个浏览器同时观看（B10）。
 
 
@@ -1781,7 +1854,7 @@ Agent API 供脚本与智能体调用。它与 Web 管理 API 是**两套互不�
 | `host_group.deleted` | 删除分组 | `success` | `name` | `host_group` + 分组 id |
 | `known_host.trusted` | 通过 pending token 确认主机密钥 | `success` | `host_key`、`fingerprint_sha256`、`created`（是否新建） | `known_host` + 记录 id |
 | `known_host.removed` | 删除已固定的主机密钥 | `success` | `host_key`、`fingerprint_sha256` | `known_host` + 记录 id |
-| `terminal.session.created` | 创建终端会话（SSH 连接与 shell 已启动） | `success` | `host_id`、`host_name`、`title` | `terminal_session` + 会话 id |
+| `terminal.session.created` | 创建终端会话（SSH 连接与 shell 已启动；含快速连接） | `success` | `host_id`（快速连接为 `null`）、`host_name`、`title`；快速连接另带 `address`、`port`、`username`、`quick: true`；**不含**任何凭据、私钥、口令、代理密码或 pending token | `terminal_session` + 会话 id |
 | `terminal.session.renamed` | 重命名终端会话（运行中/挂起/已结束均可） | `success` | `title` | `terminal_session` + 会话 id |
 | `terminal.session.suspended` | 终端会话挂起（状态发生变化时） | `success` | `reason`: `manual` \| `client_closed` \| `client_disconnected` \| `heartbeat_timeout` \| `slow_consumer` | `terminal_session` + 会话 id |
 | `terminal.session.resumed` | 终端会话恢复（状态发生变化时） | `success` | `reason`: `attach` \| `manual` | `terminal_session` + 会话 id |
@@ -1930,6 +2003,32 @@ curl -s -b "$JAR" -X POST -H "X-CSRF-Token: $CSRF" "$BASE/api/v1/hosts/$HOST/tes
 > 如果第 10/12 步返回 `ok:false, code:"host_key_mismatch"`：说明服务器密钥变化，连接被拒绝；请先确认变更是否合法，
 > 再通过 `DELETE /api/v1/known-hosts/{id}` 移除旧记录并重新测试、重新确认。`trust` 不会覆盖已固定指纹。
 
+### 终端快速连接典型流程（A15，不保存主机/凭据）
+
+```bash
+# a) 直接尝试创建快速连接终端：目标主机密钥未固定时返回 409 host_key_unverified，
+#    错误体带 host_key（观测值）与 pending_token；此时不会创建会话、不写数据库。
+#    密码只用于本次连接，不落库/不进审计/日志/响应。
+curl -s -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -d '{"address":"192.168.1.10","port":22,"username":"admin",
+       "auth_type":"password","password":"<ssh-password>","title":"quick-nas"}' \
+  "$BASE/api/v1/terminal/sessions/quick"
+
+# b) 管理员核对指纹后确认；token 来自上一步错误体的 error.pending_token
+curl -s -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -d '{"token":"<pending_token>"}' "$BASE/api/v1/known-hosts/trust"
+
+# c) 重试同一请求：201 Session（host_id:null、quick:true），之后用 ws_url 接入即可
+curl -s -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -d '{"address":"192.168.1.10","port":22,"username":"admin",
+       "auth_type":"password","password":"<ssh-password>","title":"quick-nas"}' \
+  "$BASE/api/v1/terminal/sessions/quick"
+```
+
+> 也可以先调用 `POST /api/v1/ssh/test` 走完同样的 trust 流程，再调用 `POST /terminal/sessions/quick` 创建；两者共享
+> `known_hosts` 与 `hosts.QuickInput` 校验。若返回 `409 host_key_mismatch`（带 `host_key` 与 `expected`、无 token），
+> 说明服务器密钥与已固定指纹不一致，必须先用 `DELETE /api/v1/known-hosts/{id}` 移除旧记录后再确认，不能用 trust 覆盖。
+
 ### Agent API 与 API Key 流程（BT6）
 
 ```bash
@@ -2005,10 +2104,9 @@ curl -s -H "Authorization: Bearer $METRICS_KEY" "$BASE/api/v1/agent/hosts/$HOST/
   主机/API Key/审计管理等视图）仍在并行交付，**不属于 API 范围**；本文档仅覆盖 HTTP 接口。
 - SFTP 文件接口与主机监控采集/查询已实现（Web API 5C/5D 与 Agent API 5E.9/5E.10）；SFTP 传输队列的 UI/前端部分、
   监控采集的 UI 属于前端任务；
-- 终端快速连接（不保存主机的终端会话；A15 的终端形态）：当前创建终端会话只接受已保存主机的 `host_id`；
 - API Key 过期/轮换、Rate limit、按主机限定作用域（未批准）；
 - 审计导出/保留清理、日志轮转；
-- 后台定时主机状态探测（当前仅按需 `POST /hosts/{id}/test`）；快速连接不接受的终端设置；
+- 后台定时主机状态探测（当前仅按需 `POST /hosts/{id}/test`）；
 - 版本信息、Prometheus 指标、CLI 等（需求中明确不做或属于后续阶段）。
 
 后续新增接口会补充到本文档，并保持 `/api/v1` 前缀与错误格式一致。

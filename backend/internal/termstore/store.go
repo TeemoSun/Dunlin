@@ -25,14 +25,18 @@ var ErrNotFound = errors.New("termstore: not found")
 
 // Record is one terminal session row. Times are UTC with second precision.
 type Record struct {
-	ID         string
-	Title      string
-	HostID     *int64
-	HostName   string
-	Address    string
-	Port       int
-	Username   string
-	Term       string
+	ID       string
+	Title    string
+	HostID   *int64
+	HostName string
+	Address  string
+	Port     int
+	Username string
+	Term     string
+	// Quick marks a quick-connect session that belongs to no saved host. It is
+	// persisted so it can be told apart from a saved-host session whose host
+	// was deleted (host_id is NULL in both cases).
+	Quick      bool
 	Cols       int
 	Rows       int
 	State      string
@@ -65,7 +69,7 @@ func timeArg(t *time.Time) any {
 }
 
 const columns = `id, title, host_id, host_name, address, port, username, term,
-	cols, rows, state, end_reason, attached_at, ended_at, created_at, updated_at`
+	quick, cols, rows, state, end_reason, attached_at, ended_at, created_at, updated_at`
 
 func scanRecord(row interface{ Scan(dest ...any) error }) (*Record, error) {
 	var (
@@ -73,16 +77,18 @@ func scanRecord(row interface{ Scan(dest ...any) error }) (*Record, error) {
 		hostID     sql.NullInt64
 		attachedAt sql.NullInt64
 		endedAt    sql.NullInt64
+		quick      int
 		createdAt  int64
 		updatedAt  int64
 	)
 	if err := row.Scan(
 		&r.ID, &r.Title, &hostID, &r.HostName, &r.Address, &r.Port, &r.Username,
-		&r.Term, &r.Cols, &r.Rows, &r.State, &r.EndReason, &attachedAt, &endedAt,
+		&r.Term, &quick, &r.Cols, &r.Rows, &r.State, &r.EndReason, &attachedAt, &endedAt,
 		&createdAt, &updatedAt,
 	); err != nil {
 		return nil, err
 	}
+	r.Quick = quick != 0
 	if hostID.Valid {
 		id := hostID.Int64
 		r.HostID = &id
@@ -105,15 +111,22 @@ func (s *Store) Create(ctx context.Context, r *Record) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO terminal_sessions (
 			id, title, host_id, host_name, address, port, username, term,
-			cols, rows, state, end_reason, attached_at, ended_at,
+			quick, cols, rows, state, end_reason, attached_at, ended_at,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ID, r.Title, nullableID(r.HostID), r.HostName, r.Address, r.Port,
-		r.Username, r.Term, r.Cols, r.Rows, r.State, r.EndReason,
+		r.Username, r.Term, boolInt(r.Quick), r.Cols, r.Rows, r.State, r.EndReason,
 		timeArg(r.AttachedAt), timeArg(r.EndedAt),
 		toUnix(r.CreatedAt), toUnix(r.UpdatedAt),
 	)
 	return err
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // Get returns one session row.

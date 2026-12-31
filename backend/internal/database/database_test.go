@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,9 +30,9 @@ func TestMigrateAppliesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
 	// 0001 initial, 0002 hosts, 0003 terminal sessions, 0004 monitoring,
-	// 0005 API keys.
-	if migrations != 5 {
-		t.Errorf("schema_migrations count = %d, want 5", migrations)
+	// 0005 API keys, 0006 quick terminal sessions.
+	if migrations != 6 {
+		t.Errorf("schema_migrations count = %d, want 6", migrations)
 	}
 	var appliedAt int64
 	if err := db.QueryRowContext(ctx, `SELECT applied_at FROM schema_migrations WHERE version = 1`).Scan(&appliedAt); err != nil {
@@ -68,6 +69,49 @@ func TestMigrateAppliesAndIsIdempotent(t *testing.T) {
 	}
 	if foreignKeys != 1 {
 		t.Errorf("foreign_keys = %d, want 1", foreignKeys)
+	}
+}
+
+// TestTerminalQuickMigrationShape verifies the quick-connect flag added by
+// migration 0006: it must be NOT NULL with a default so existing rows read as
+// saved-host sessions, and the target snapshot columns stay nullable-friendly
+// (host_id NULL for quick sessions).
+func TestTerminalQuickMigrationShape(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "quick.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+	if err := Migrate(ctx, db, time.Unix(1700000000, 0).UTC()); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	rows, err := db.QueryContext(ctx, `SELECT name, "notnull", dflt_value FROM pragma_table_info(?) WHERE name IN ('quick', 'host_id')`, "terminal_sessions")
+	if err != nil {
+		t.Fatalf("pragma_table_info: %v", err)
+	}
+	defer rows.Close()
+	got := map[string]struct {
+		notNull bool
+		dflt    string
+	}{}
+	for rows.Next() {
+		var name string
+		var dflt sql.NullString
+		var notNull int
+		if err := rows.Scan(&name, &notNull, &dflt); err != nil {
+			t.Fatalf("scan table_info: %v", err)
+		}
+		got[name] = struct {
+			notNull bool
+			dflt    string
+		}{notNull: notNull == 1, dflt: dflt.String}
+	}
+	if q, ok := got["quick"]; !ok || !q.notNull || q.dflt != "0" {
+		t.Fatalf("terminal_sessions.quick = %+v (present %v), want NOT NULL DEFAULT 0", q, ok)
+	}
+	if h, ok := got["host_id"]; !ok || h.notNull {
+		t.Fatalf("terminal_sessions.host_id = %+v (present %v), want nullable", h, ok)
 	}
 }
 

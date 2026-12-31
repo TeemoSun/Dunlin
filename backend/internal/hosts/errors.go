@@ -61,3 +61,28 @@ type ConnectionError struct {
 }
 
 func (e *ConnectionError) Error() string { return e.Code + ": " + e.Message }
+
+// QuickCredentialMissing is returned by ValidateQuick/DialQuick when an
+// unsaved target does not supply the credential required by its auth_type. It
+// unwraps to a validation *Error, so POST /ssh/test keeps returning 400
+// validation_error; callers that want the more specific terminal/host
+// credential_missing code can detect it with errors.As.
+type QuickCredentialMissing struct {
+	Validation *Error
+}
+
+func (e *QuickCredentialMissing) Error() string {
+	return e.Validation.Code + ": " + e.Validation.Message
+}
+func (e *QuickCredentialMissing) Unwrap() error { return e.Validation }
+
+// JumpHostMissing is returned when a jump_host_id does not reference a saved
+// host. It unwraps to a validation *Error, so existing host and /ssh/test
+// callers keep returning 400 validation_error; the quick terminal endpoint
+// maps it to 404 not_found, matching the saved-host terminal endpoint.
+type JumpHostMissing struct {
+	Validation *Error
+}
+
+func (e *JumpHostMissing) Error() string { return e.Validation.Code + ": " + e.Validation.Message }
+func (e *JumpHostMissing) Unwrap() error { return e.Validation }
