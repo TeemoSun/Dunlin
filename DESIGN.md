@@ -1,0 +1,386 @@
+---
+name: Dunlin
+description: 轻量、稳定、会话可接回的自托管 Web 终端
+colors:
+  accent: "#80D5C6"
+  accent-strong: "#A0E7DA"
+  accent-ink: "#06201C"
+  accent-tint: "rgba(128, 213, 198, 0.10)"
+  accent-tint-strong: "rgba(128, 213, 198, 0.18)"
+  bg: "#091316"
+  surface: "#0D1A1E"
+  panel: "#0E1D21"
+  panel-2: "#14292E"
+  line: "#1B3237"
+  line-soft: "#172B30"
+  line-strong: "#28474D"
+  text: "#E8F0EC"
+  text-2: "#B6C8C4"
+  text-3: "#8BA29F"
+  text-4: "#6C827F"
+  rail: "#0B1B1F"
+  rail-2: "#10262B"
+  rail-active: "#173A3F"
+  rail-text: "#E7F0EC"
+  rail-muted: "#90A8A4"
+  rail-faint: "#7B9390"
+  rail-accent: "#8FE0D2"
+  rail-line: "rgba(214, 235, 230, 0.10)"
+  terminal-bg: "#061012"
+  terminal-bar: "#0B2023"
+  terminal-line: "#18353A"
+  terminal-text: "#D6E5E0"
+  terminal-strong: "#F2FAF7"
+  terminal-muted: "#819894"
+  terminal-faint: "#728C88"
+  terminal-accent: "#8FE0D2"
+  terminal-blue: "#8AB7E4"
+  terminal-green: "#8FD2A6"
+  terminal-yellow: "#D9BC85"
+  terminal-red: "#E28674"
+  warn: "#D8B477"
+  danger: "#E68772"
+  success: "#8BD1A4"
+  warn-tint: "rgba(216, 180, 119, 0.14)"
+  danger-tint: "rgba(230, 135, 114, 0.14)"
+  success-tint: "rgba(139, 209, 164, 0.14)"
+  chart-memory: "#8AB7E4"
+  chart-network: "#D9BC85"
+  light-accent: "#0F766E"
+  light-accent-strong: "#0B625B"
+  light-accent-ink: "#F1FBF8"
+  light-accent-tint: "rgba(15, 118, 110, 0.10)"
+  light-accent-tint-strong: "rgba(15, 118, 110, 0.16)"
+  light-bg: "#E8EDE7"
+  light-surface: "#EFF4EF"
+  light-panel: "#F6F9F5"
+  light-panel-2: "#E7EEE8"
+  light-line: "#D0DDD4"
+  light-line-soft: "#DFE8E1"
+  light-line-strong: "#B4C8BE"
+  light-text: "#142A2C"
+  light-text-2: "#3A5453"
+  light-text-3: "#536B69"
+  light-text-4: "#6F8582"
+  light-warn: "#96631A"
+  light-danger: "#A94B37"
+  light-success: "#2E7B55"
+  light-warn-tint: "rgba(150, 99, 26, 0.10)"
+  light-danger-tint: "rgba(169, 75, 55, 0.10)"
+  light-success-tint: "rgba(46, 123, 85, 0.10)"
+  light-chart-memory: "#3F6E9E"
+  light-chart-network: "#936B1E"
+typography:
+  display:
+    fontFamily: "Archivo, PingFang SC, Noto Sans SC, Microsoft YaHei, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "22px"
+    fontWeight: 600
+    lineHeight: 1.1
+    letterSpacing: "-0.03em"
+  brand:
+    fontFamily: "Archivo, PingFang SC, Noto Sans SC, Microsoft YaHei, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "21px"
+    fontWeight: 600
+    lineHeight: 1
+    letterSpacing: "-0.035em"
+  title:
+    fontFamily: "Archivo, PingFang SC, Noto Sans SC, Microsoft YaHei, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "14px"
+    fontWeight: 600
+    lineHeight: 1.3
+    letterSpacing: "-0.01em"
+  panel-title:
+    fontFamily: "Archivo, PingFang SC, Noto Sans SC, Microsoft YaHei, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "12.5px"
+    fontWeight: 600
+    lineHeight: 1.2
+  body:
+    fontFamily: "Archivo, PingFang SC, Noto Sans SC, Microsoft YaHei, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "13px"
+    fontWeight: 400
+    lineHeight: 1.5
+  label:
+    fontFamily: "Archivo, PingFang SC, Noto Sans SC, Microsoft YaHei, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "11px"
+    fontWeight: 500
+    lineHeight: 1.2
+  mono:
+    fontFamily: "JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+    fontSize: "11px"
+    fontWeight: 400
+    lineHeight: 1.4
+  terminal:
+    fontFamily: "JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+    fontSize: "13px"
+    fontWeight: 400
+    lineHeight: 1.65
+rounded:
+  sm: "7px"
+  md: "8px"
+  lg: "9px"
+  xl: "12px"
+  pill: "999px"
+spacing:
+  "2": "2px"
+  "4": "4px"
+  "6": "6px"
+  "8": "8px"
+  "10": "10px"
+  "12": "12px"
+  "14": "14px"
+  "16": "16px"
+  "22": "22px"
+  "28": "28px"
+components:
+  button:
+    backgroundColor: "{colors.panel}"
+    textColor: "{colors.text-2}"
+    rounded: "{rounded.md}"
+    height: "32px"
+    padding: "0 11px"
+  button-primary:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.accent-ink}"
+    rounded: "{rounded.md}"
+    height: "32px"
+    padding: "0 11px"
+  button-primary-hover:
+    backgroundColor: "{colors.accent-strong}"
+    textColor: "{colors.accent-ink}"
+  button-danger:
+    backgroundColor: "transparent"
+    textColor: "{colors.danger}"
+    rounded: "{rounded.md}"
+    height: "32px"
+    padding: "0 11px"
+  input:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.md}"
+    height: "34px"
+    padding: "0 10px"
+  panel:
+    backgroundColor: "{colors.panel}"
+    rounded: "{rounded.xl}"
+    padding: "12px 16px 14px"
+  badge-neutral:
+    backgroundColor: "{colors.panel-2}"
+    textColor: "{colors.text-3}"
+    rounded: "{rounded.pill}"
+    padding: "2px 7px"
+    typography: "{typography.mono}"
+  badge-success:
+    backgroundColor: "{colors.success-tint}"
+    textColor: "{colors.success}"
+    rounded: "{rounded.pill}"
+    padding: "2px 7px"
+    typography: "{typography.mono}"
+  badge-warn:
+    backgroundColor: "{colors.warn-tint}"
+    textColor: "{colors.warn}"
+    rounded: "{rounded.pill}"
+    padding: "2px 7px"
+    typography: "{typography.mono}"
+  badge-danger:
+    backgroundColor: "{colors.danger-tint}"
+    textColor: "{colors.danger}"
+    rounded: "{rounded.pill}"
+    padding: "2px 7px"
+    typography: "{typography.mono}"
+---
+
+# Design System: Dunlin
+
+## Overview
+
+**Creative North Star: "Tideline"（潮位站 / 现场记录）**
+
+Dunlin 的界面是一间安静的海岸观测站：深色的主机侧栏像夜航时贴着海面的窗，主机与终端视图是摊开的海图纸，监控页是记录仪上共用一条时间轴的潮位曲线。产品面向个人与小团队的自托管场景，屏幕前的人往往正在处理一件具体的事——接回一个断过线的会话、确认一台新主机的指纹、找到一份备份。界面不表演，只把状态、连接和证据清楚地摆出来。
+
+视觉语言的核心是**克制的工具感**：深海松石作为唯一的强调色，仅用于当前状态、主操作、选中行和实时读数；其余层次交给同一组青灰底色从 `bg → panel → panel-2` 逐级抬升，以及细而清楚的 1px 边线。字体只用两种：Archivo 负责界面与标题，JetBrains Mono 负责地址、端口、时间、计数、终端内容与一切"被测量"的东西。窗口框架和终端区域共同使用最深的墨色，让会话内容成为视觉重心；扫描性的面板一律安静，不再用装饰性的阴影、渐变或发光抢戏。
+
+品牌标记是一个带缺口的圆环：一圈 76% 的环弧，加中心的圆点。缺口像潮位表上被标出的一处空档，也像一条会话在浏览器离开后留下的那段空白——因此它被复用在接回提示条、会话标签、状态说明这些"会话曾经断开又被接回"的时刻。
+
+**Key Characteristics:**
+- 深海松石单点缀，仅表状态、主操作与选中
+- 青灰底色按 `bg → panel → panel-2` 三级抬升，1px 细边线承担分隔
+- Archivo + JetBrains Mono 双字体分工，数据永远等宽
+- 深色为默认主题，浅色是"海图纸"而不是简单反色
+- 缺口圆环标记（notched ring + dot），只在品牌与状态处出现
+- 终端显示面积优先，面板密度高但不拥挤
+
+## Colors
+
+这是一套以青灰为骨、松石为心跳的深色优先系统。深色主题（默认）用带绿调的近黑作海面，浅色主题像被日光照过的海图纸；两种主题共用同一套语义变量名，由 `:root[data-theme="light"]` 整组覆盖，不出现"暗色单独调圆角/间距"的例外。
+
+### Primary
+- **Sea Glass** (`#80D5C6`): 唯一强调色。主按钮、当前会话标签下划线、选中的表格行、信号图 CPU 曲线、焦点环的外圈。
+- **Sea Glass Bright** (`#A0E7DA`): 强调色在 hover 时的提亮；深色主题下也用于侧栏品牌标记与当前导航项图标。
+- **Sea Glass Ink** (`#06201C`): 强调色块上的文字（仅深色主题）。
+- **Sea Glass Tint** (`rgba(128, 213, 198, 0.10)`): 选中行、选中标签页与轻量强调底；强度约 10%，绝不叠在强调文字下造成对比不足。
+- **Sea Glass Tint Strong** (`rgba(128, 213, 198, 0.18)`): 悬停或需要再强一档的选中底。
+
+### Secondary（数据与辅助表达）
+- **Tide Blue** (`#8AB7E4`): 内存信号曲线、终端中的路径/信息/单元名、连接延迟等可测量信息。
+- **Buoy Yellow** (`#D9BC85`): 网络信号曲线、糖黄色提示与注意力状态。
+- **Kelp Green** (`#8FD2A6`): 终端里的成功输出、在线状态点、成功徽标；`--success` 与其同值。
+- **Signal Red** (`#E68774`): 终端错误输出、危险操作文字、危险徽标；`--danger` 与其同值。
+- **Warn Amber** (`#D8B477`): 警告语义（状态徽标、弱化提示），不与 Buoy Yellow 混用。
+- 强调色是"状态"而不是"装饰"：一屏里出现强调色的地方应当能对应到一个当前状态或下一步动作。
+
+### Neutral
+- **Abyss** (`#091316`): 页面与主工作区底色。
+- **Hull** (`#0E1D21`): 面板、表格、按钮、输入框外框内的标准底。
+- **Deep Water** (`#14292E`): 面板内抬升层、分段控件的底、选中/悬停行底。
+- **Line** (`#1B3237`) / **Line Soft** (`#172B30`) / **Line Strong** (`#28474D`): 分隔线、表格行线、控件边框；悬停与选中边框用 Strong。
+- **Foam** (`#E8F0EC`): 主文字与标题。
+- **Mist** (`#B6C8C4`): 次级文字、正文默认色。
+- **Slate** (`#8BA29F`): 元信息、字段标签、表头。
+- **Fog** (`#6C827F`): 更弱的提示与占位，低于此不再作为正文文字（仅图形/分隔用途）。
+
+### Sidebar（夜航层）
+- **Night Harbor** (`#0B1B1F`): 主机侧栏底，独立于主区域的更深一层。
+- **Harbor Shelf** (`#10262B`): 侧栏内的悬停与次级区块。
+- **Harbor Active** (`#173A3F`): 当前主机/导航项底，配 1px `rgba(143,224,210,0.16)` 描边。
+- **Harbor Text / Muted / Faint** (`#E7F0EC` / `#90A8A4` / `#7B9390`): 侧栏内的三级文字。
+- **Harbor Accent** (`#8FE0D2`): 侧栏品牌标记与当前图标。
+
+### Terminal（墨色层）
+- **Ink** (`#061012`): 终端与文件表格的区域底，全系统最深。
+- **Terminal Bar** (`#0B2023`): 接回提示条、终端顶栏底。
+- **Terminal Line** (`#18353A`): 终端外框与条带分隔线。
+- **Terminal Text** (`#D6E5E0`): 终端正文；**Strong** (`#F2FAF7`) 用于输出中的重点。
+- **Muted / Faint** (`#819894` / `#728C88`): 终端内时间戳、分隔符、命令提示符的暗部。
+- **Accent** (`#8FE0D2`): 提示符用户/主机名、光标。
+
+### Light Theme（海图纸）
+- 浅色主题整套覆盖为：底 `#E8EDE7`、面板 `#F6F9F5`、抬升 `#E7EEE8`、文字 `#142A2C`，强调换成更深的**Shoal Teal** (`#0F766E`) 以保证白底上的对比，状态色换成深一档（`#96631A` / `#A94B37` / `#2E7B55`）。侧栏仍是 Night Harbor 深色——像一张浅色海图上压着的深色装订边，这是 Tideline 身份的一部分，不要把它改成浅色。
+- 浅色下的终端仍为深墨色（Ink）——终端是钉在纸上的另一块屏幕，不是纸。
+
+### Named Rules
+**The One Accent Rule.** 强调色只表达"当前/选中/主操作/存活状态"，一屏不超过约 10% 面积；其余按钮一律是面板底 + 1px 边线的次级样式。
+
+**The Readable Rail Rule.** 侧栏在两种主题下都保持深色，浅色主题只改变主工作区；不要给浅色主题的侧栏换白底。
+
+**The Contrast Floor Rule.** 正文与提示文字对底色至少 4.5:1；`text-3`/`text-4` 不得再用于小于 11px 的信息文字。
+
+## Typography
+
+**Display Font:** Archivo（回退 PingFang SC / Noto Sans SC / Microsoft YaHei / system-ui）
+**Body Font:** Archivo（同上）
+**Mono Font:** JetBrains Mono（回退 ui-monospace / SFMono-Regular / Menlo / Consolas）
+
+**Character:** Archivo 的窄而略方的字形带的是一种"仪表盘铭牌"的平静，标题用 600 字重和 -0.01em～-0.035em 的负字距收紧；JetBrains Mono 则把主机名、地址、端口、时间、字节数、百分比和终端内容统一成可对齐的读数。二者都是自托管 WOFF2（许可证见 `design/demo/assets/fonts/`），不依赖 CDN。
+
+### Hierarchy
+- **Display** (Archivo 600, 22px / 1.1 / -0.03em): 主机工作台的当前主机名（host-title）。全系统唯一的最大字号。
+- **Brand** (Archivo 600, 21px / 1 / -0.035em): 侧栏 "Dunlin" 字标。
+- **Title** (Archivo 600, 14px / 1.3 / -0.01em): 控制页（Servers、API keys、Audit log、Settings）的页标题。
+- **Panel Title** (Archivo 600, 12.5px / 1.2): 面板内的小标题（Security、Appearance、Top processes 等）。
+- **Body** (Archivo 400, 13px / 1.5): 界面正文、表格单元、表单输入；说明文字上限 72ch（`.form-note`）。
+- **Label** (Archivo 500, 11px / 1.2): 字段标签、表头、列名；表头用 600 字重与 0.02em 字距并转全大写语境（现有 Demo 中为英文），保持安静。
+- **Mono / Meta** (JetBrains Mono 400, 11px / 1.4): 主机地址、时间、计数、徽标、表头中的数值列；数值一律 `font-variant-numeric: tabular-nums`。
+- **Terminal** (JetBrains Mono 400, 13px / 1.65): 终端输出；移动端降到 12px 以换取更多列。必要时 `white-space: pre-wrap` + `overflow-wrap: anywhere`。
+
+### Named Rules
+**The Numbers Are Mono Rule.** 一切可能被比较或对齐的读数（地址、端口、延迟、百分比、字节、时间、进程名之外的数值列）必须使用等宽字体与 tabular numerals；界面自然语言、标题、按钮不使用等宽字体。
+
+**The Quiet Heading Rule.** 标题层级只靠字号、字重与 1–2 级颜色差区分，不加分割装饰、不加斜体、不加渐变。
+
+## Layout
+
+- **App shell**：`display: grid`，左栏固定 `272px`，右侧 `minmax(0, 1fr)`；高度 `100dvh`，最小 `620px`，整页 `overflow: hidden`。主区域 `padding: 22px 28px 24px`，纵向 flex，顶部 topbar 后跟随视图区。
+- **主机侧栏**：常驻显示分组后的主机列表（分组标题 + 主机项 + 延迟），底部是控制入口（Servers / API keys / Audit log）与账号区（头像、用户名、角色、设置齿轮）。侧栏自身可滚动，账号区固定。
+- **Topbar**：左侧返回按钮（仅控制页）、状态点、主机名与 `user@host · ed25519` 元信息；右侧视图切换（Terminal / Files / Monitor 分段控件）、连接延迟、主题切换。控制页（`?page=...`）隐藏视图切换与连接延迟，显示 `Back to atlas`。
+- **终端工作台**：顶端一行会话标签 + 新建按钮；下方 `.terminal-frame` 是带 12px 圆角与 1px 边框的墨色容器，内含接回提示条与终端输出，占满剩余高度；移动端在底部追加 Esc/Ctrl/Tab/方向键的按键条。
+- **内容页**：`view-toolbar`（标题 + 计数或筛选）在上，其下是两栏或单栏面板：Servers 为表格 + 右侧编辑表单（或上下堆叠），API keys 同样为列表 + 表单，Audit log 为筛选工具条 + 事件表 + 详情，Settings 为两列面板。
+- **Monitor**：`monitor-layout` 纵向排列：信号图面板（三条等宽行，共用底部时间轴，右侧为当前读数）— 底部 `monitor-bottom` 两栏（Top processes / Now 事实表）。
+- **Density**：面板内 `padding: 12px 16px 14px`；表格单元格 `10px 16px`；控件高度 28–34px（分段控件 28px、按钮 32px、输入 34px）。间距以 2/4/6/8/10/12/14/16/22/28 为主，不出现随机值。
+- **Breakpoints**：`980px` 以下侧栏变为离屏抽屉（宽 `min(292px, 86vw)`，带遮罩，Escape/遮罩点击关闭），主区域单列；`720px` 以下顶部操作换行、监控面板取消固定高度、终端字号降到 12px；`640px` 以下表单网格变单列、筛选控件纵向堆叠、权限网格单列。移动端底部按键条在 `720px` 以下出现。
+- **Content measure**：长说明文字 `max-width: 72ch`；终端按 `pre` 排版不折行（移动端可折行），不设阅读栏宽。
+
+## Elevation & Depth
+
+**无投影系统。** 深度完全由**同一色相的三级底色抬升**（`bg → panel → panel-2`）和 **1px 边线**表达：面板浮在 bg 上、抬升层浮在面板内、悬停与选中用 tint 或 panel-2。整个 Demo 没有外阴影；唯一的 `box-shadow` 是状态点的内描边（`inset 0 0 0 1px`）与当前分段控件的内描边（`inset 0 0 0 1px var(--line-strong)`），它们是"选中标记"而不是高度。焦点环用 2px 实色 outline（`--accent`）加 2px 偏移，替代阴影。
+
+**The Flat-By-Default Rule.** 控件在静止状态不投影；状态变化优先改变底色、边框或文字颜色，而不是加阴影或发光。需要在重叠内容上区分层次时，用墨色底的终端/表格区域与 1px 边框，不用模糊或半透明玻璃。
+
+## Shapes
+
+- **圆角阶梯**：面板与终端容器 `12px`；主机项、导航项、分段控件外框 `9px`；按钮、输入、提示条、徽标外的控件 `8px`；分段控件内的选项、导航图标按钮 `7px`；状态徽标与计数胶囊 `999px`。
+- **1px 是唯一的线宽**，用于边框与分隔；危险/选中态不靠加粗边框，而靠颜色与底色 tint。
+- **活动标签**：下边框 2px、颜色 `--accent`，文字转亮；会话标签本身高 35px，圆角为 0（用下划线而不是胶囊）。
+- **缺口圆环（Notched Ring）**：Dunlin 的标志性形状——一个以 `stroke-dasharray` 留出约 24% 缺口的圆环加中心圆点。品牌字标前 28px、接回提示条中 15px、会话标签与"已接回"标签 13px。它只出现在品牌与"会话/连接状态"处，不用于普通装饰、图标或分隔。
+- **状态点**：6–7px 实心圆，在线用 `--success`，离线是空心描边；不叠加勾选符或数字。
+- **分段控件**：外框 3px 内边距 + 内层选中项用面板底色与 1px 内描边，构成"凹槽里嵌着小牌"的形态。
+
+## Components
+
+### Buttons
+- **Shape:** 圆角 8px（`rounded.md`），高 32px，水平内边距 11px；图标 14px，图标与文字间距 6px。
+- **Primary:** 仅用于每个视图唯一的主操作（`Add server`、`Save`、`Upload`、`Enable two-factor`）：底色 `--accent`、文字 `--accent-ink`、边框同色；hover 转 `--accent-strong`。
+- **Secondary:** 默认按钮（Cancel、Test connection、New folder 等）为面板底 + 1px `--line` 边框 + `--text-2` 文字，hover 抬升到 `--panel-2` 文字转 `--text`。
+- **Danger:** 文字与图标用 `--danger`，无边框无底色；hover 才出现 `--danger-tint` 底。删除/结束/吊销等破坏性动作使用它，并保持与主按钮的间距。
+- **Focus / Disabled:** 焦点用 2px `--accent` outline 偏移 2px；禁用态整体降低对比（不改变布局）。按钮不做位移动画，仅 transition 颜色与边框，时长 160ms、缓动 `cubic-bezier(0.2, 0, 0, 1)`。
+
+### Inputs / Fields
+- **Style:** 高 34px（紧凑筛选 30px），圆角 8px，底色 `--bg`，1px `--line` 边框；文字 12px Archivo，等宽输入（地址、端口、密钥、TOTP）用 JetBrains Mono 11–12px；placeholder 用 `--text-3`（不低于 4.5:1）。
+- **Field label:** 11px、`--text-3`、500 字重，位于输入框上方 6px。
+- **Focus:** 边框转 `--accent` 并加 2px `--accent` outline（偏移 2px）；立即给键盘用户可见反馈，不靠投影。
+- **Select / Secret:** 下拉用自绘 caret 图标（不依赖浏览器箭头）；凭据字段（私钥、口令、代理密码）只显示掩码/占位与"Replace"按钮，永不回显已存值。
+- **Disabled / Error:** 错误输入沿用危险色描边与下方说明文字（说明原因与恢复动作）；禁用字段降低对比但不隐藏标签。
+
+### Badges & Status
+- **Style:** 胶囊（`rounded.pill`），高约 20px，padding 2px 7px，JetBrains Mono 11px 500，底色为对应语义色的 10–14% tint，文字为语义色本身。
+- **Variants:** `neutral`（panel-2 + text-3，用于 "This device"、"Disabled" 等非状态标签）；`success`（"Enabled"、在线）；`warn`（"Suspended"、需要注意）；`danger`/`failure`（失败、危险结果）。
+- **Status dot:** 6px 实心圆；在线 success、离线空心描边、运行中的会话可用缺口圆环的旋转/静态版本代替点（见会话标签）。
+
+### Panels
+- **Shape:** 圆角 12px（`rounded.xl`），面板底 `--panel`，1px `--line` 边框，内边距 12px 16px 14px；无阴影。表格型主面板内嵌 `.table-scroll` 占据剩余高度，表头 sticky 且与面板同底。
+- **Panel head:** 标题在左（Panel Title），元信息或计数在右（Mono 11px `--text-3`），基线对齐，间距 10px。
+
+### Navigation
+- **Rail:** 侧栏底 `--rail`（两种主题不变），深度 272px；主机项 8px 10px 内边距、9px 圆角，网格为"状态点 / 名称+地址 / 延迟"三列；当前项用 `--rail-active` 底 + 1px 浅描边。分组标题 11px `--rail-muted`。控制入口（Servers / API keys / Audit log）是与主机列表分隔的次级导航，激活时用同一强调底。
+- **Mode switch:** 分段控件（9px 外框、28px 高按钮、7px 内圆角），当前项用面板底 + 内描边；用于 Terminal / Files / Monitor 的主视图切换。
+- **Tabs（会话标签）:** 13px 500，非活动 `--text-3`，hover `--text-2`，活动 `--text` + 2px 下边框 `--accent`；关闭图标仅在活动或 hover/focus 时显现（透明度 0→0.65/1）。
+- **Mobile:** 980px 以下侧栏变抽屉，带 60% 墨色遮罩与 `prefers-reduced-motion` 兼容；顶部菜单按钮展开并管理焦点。
+
+### [Signature] Rejoin Bar（会话接回提示条）
+- 位于终端框架内部顶端、输出之前的横条，底色 `--term-bar`，底边 1px `--term-line`；左侧 15px 缺口圆环 + 12px 中等字重的 "Session rejoined" + 等宽 11px 的 "browser away 2m 14s · scrollback restored"；右侧时间戳用 mono 11px `--term-muted`，移动端隐藏时间。
+- 语气是陈述事实（离开了多久、恢复了什么），不使用"成功！"式欢呼；如会话是自动接回而非手动恢复，也不加额外提示音或彩带。
+
+### [Signature] Monitor Signal Chart（潮汐记录）
+- 三条信号（CPU / 内存 / 网络）垂直堆叠，共用底部一条时间轴；每行右侧是当前读数（大号 mono 16px）与峰值/补充说明（mono 11px）；图表用 1px 网格线（`--line-soft`）与 1.6px 平滑曲线（Catmull-Rom 生成 path），曲线下方用 10% 同色面积填充。
+- 1h / 24h / 7d 分段切换只改变数据与轴标签，不改变面板结构；下方两张面板分别是 Top processes（名称 + 占比条 + CPU% + MEM）与 Now（Load、Disk、Disk I/O、Swap、Temp、Processes、Uptime、Last sample）的 2 列事实表。
+
+### Tables（主机 / 主机密钥 / API keys / 审计 / 文件）
+- 表头 sticky、11px `--text-3` 600 字重；单元格 12.5px、行线 `--line-soft`、表头线 `--line`；行 hover 用 `--panel-2`；选中行整行 `--accent-tint`。
+- 数字/时间/地址列用 mono 11–12px 与 tabular numerals；操作列右对齐，图标按钮 26px、圆角 7px，仅 hover 时出现底或提升对比。
+- 文件名前 15px 图标：文件夹用 `--accent`，普通文件用 `--text-4`。
+
+### Form / Edit Panels（Servers、API keys）
+- 面板标题 + 说明（`form-note`，最多 72ch）；字段网格 3 列（名称/分组/地址/端口/用户等），长字段跨 2 列；底部 `form-actions` 左右分区：左侧危险动作（Delete / Revoke），右侧 Cancel 与主操作。
+- 权限集（API key）用两列 checkbox 网格，名称为 12px `--text` 500，说明 11px `--text-3`；复选框用 `accent-color: var(--accent)`，行间 14px。
+- 密码/私钥/口令字段始终不显示已存值，只显示 "Replace" 入口与状态文字。
+
+## Do's and Don'ts
+
+### Do:
+- **Do** 用 `bg → panel → panel-2` 的底色抬升和 1px 边线表达层次；控件悬停/选中优先改底色、边框与文字颜色。
+- **Do** 把强调色留给当前、选中、主操作和在线状态；主按钮每个视图最多一个。
+- **Do** 用等宽字体与 tabular numerals 呈现所有可比较的读数、时间、地址、端口与终端内容。
+- **Do** 在深色与浅色主题都检查：浅色主题保持深色侧栏与深色终端；两套主题共用同一组语义变量名。
+- **Do** 用缺口圆环表达品牌与"会话/连接状态"（接回提示条、会话标签），别的装饰不用它。
+- **Do** 状态文案陈述事实与可做的下一步（"browser away 2m 14s · scrollback restored"、"Back to atlas"），错误文案写出原因与恢复方式。
+- **Do** 保持最小可点击尺寸：按钮 32px 高、图标按钮 30px、输入 34px；移动端不小于此基线。
+- **Do** 终端显示面积优先：面板和边距不挤压终端；新增控件放在终端框架之外的工具栏或顶部条。
+
+### Don't:
+- **Don't** 加投影、发光、渐变文字或玻璃模糊来"提升层级"；选中态的 1px 内描边不是阴影的替代品，是选中标记。
+- **Don't** 使用强调色做大面积背景或装饰色块（除主按钮与选中态 tint）；强调色不做品牌外的第二种强调色。
+- **Don't** 把浅色主题做成"所有颜色反转"：侧栏和终端保持深色，浅色只改变主工作区。
+- **Don't** 用小于 11px 的正文；11px 只用于等宽元信息与标签，移动端相应文字提升到 11px 以上。
+- **Don't** 用等宽字体写界面自然语言、按钮或标题；也不要为了"技术感"给普通段落套 mono。
+- **Don't** 在缺口圆环之外再添加徽章、贴纸式圆形/多边形标记来代表会话状态；也不要用 Unicode 字符或 emoji 代替图标。
+- **Don't** 在 Demo 或界面中把合成数据伪装成真实测量值；示例数据必须标明来源。
+- **Don't** 为移动端另起一套设计：沿用同一组件、同一 token，只改变布局与密度（抽屉、底部按键条、单列表单）。
