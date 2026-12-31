@@ -390,6 +390,16 @@ Dunlin 的界面是一间安静的海岸观测站：深色的主机侧栏像夜�
 - **设置分区**：Security 以改密、TOTP（setup → QR + setup key/URI → 6 位确认 → 恢复码一次展示 → 完成；关闭需密码 + 验证码/恢复码）、活跃会话（当前设备标记 + Revoke 确认）为顺序区块；Appearance/Language 复用既有组件；Account 只读展示用户名/角色/改密时间与登出。
 - **表单草稿**：保存失败保留用户输入并就地展示 `ApiError`（常见 code 映射为可读文案，未知 code 显示服务端 message）；凭据字段只显示存在性与掩码 + Replace/Remove，绝不回填已存值。
 
+### 终端工作台（正式前端实现补充）
+- **渲染与主题**：xterm.js（`@xterm/xterm` + fit/search/web-links，不用 WebGL），终端区域沿用墨色底 `--term-bg`、`--term-*` 文本色与 JetBrains Mono 13px（≤720px 12px、行高 1.65）；亮色主题下终端仍为深墨色。额外终端颜色在主题对象内定义：magenta `#c79bd6` / bright magenta `#d9b3e4`，selection `rgba(143,224,210,0.28)`（失焦 `0.16`）。不要把终端配色换成浅底。
+- **CSP 与 xterm 的桥接**：xterm 6 运行时会注入 `<style>` 并设置 `style` 属性，而生产 CSP 为 `style-src 'self'`（无 unsafe-inline）。正式前端使用 `xtermBridge.ts`：用单个 `MutationObserver` 把 xterm 注入的 `<style>` 文本镜像到构造式样式表（`replaceSync` + `adoptedStyleSheets`），不放松 CSP。终端页加载时 Chrome 控制台可能仍出现 xterm 自身的 "Applying inline style violates style-src" 提示，这是已知且不影响渲染的限制；不要为此添加 `style-src-attr`、`unsafe-inline` 或 nonce 体系。
+- **会话标签**：沿用 DESIGN.md 的活动标签（下边框 2px `--accent`、关闭图标在活动/悬停时显现）与状态点；未读输出用标签上的小标记；已挂起/已结束状态用徽标文案（Suspended / Ended）而非仅颜色区分。会话列表为右侧抽屉，关闭标签对话框默认选中挂起（Suspend）、备选结束 SSH（End），与 DESIGN.md 的 Overlays 一节一致。
+- **Session rejoined 条带**：仅在确实发生恢复（重连/刷新后接回）时出现；文案陈述实测出的事实（browser away 时长只在客户端实测或服务端能给出下界时才显示，否则使用中性的 "scrollback restored"），不回放或编造；`replay_truncated` 时追加 "earlier output trimmed"。移动端隐藏时间戳，与 demo 一致。
+- **搜索与快捷键**：搜索条遵循 `.field`/`.input` 词汇，置于终端框架内部但不遮挡主要输出；快捷键帮助面板只列真实生效的组合（Ctrl/Cmd+Shift+C/V 复制粘贴、Ctrl/Cmd+F 搜索、Alt+T 新建、Alt+W 关闭标签、Alt+↑/↓ 切换标签、Alt+? 帮助）。不要登记浏览器保留的快捷键。
+- **移动端按键条**：Esc / Ctrl（一次性修饰）/ Tab / ↑ ↓ ← → / Home / End，位于终端下方、遵循安全区 padding；只发送输入字节，不改变终端协议。
+- **错误与恢复**：主机密钥未确认/指纹变化/凭据缺失等创建失败使用同一错误文案体系（可读原因 + "Open Servers" / "Try again" 恢复动作），不在此流程展示 pending token 或信任按钮；被接管（4001）与挂起（4000）给出 Reattach / Restore，协议错误（1008）停止重试。
+- **分包提示**：终端加入后单 JS 包约 0.9 MB（gzip ~248 KB）；暂未按需拆分 xterm，作为后续优化项，不影响当前视觉与协议。
+
 ## Do's and Don'ts
 
 ### Do:
