@@ -312,6 +312,17 @@ WebSocket 的同源校验可能失败。
 - **健康检查本身不会让容器自动重启。** Docker/Compose 不会因为 `unhealthy` 重启容器；需要自动恢复时，
   请使用外部进程/服务管理器或监控。`restart: unless-stopped` 只处理进程退出。
 
+## 6.1 日志
+
+- 默认将结构化 JSON 日志写到 stdout（推荐 Docker / systemd 部署方式，由容器运行时或 journald 负责收集与轮转）。
+- 直接运行二进制且没有外部日志收集时，可设置 `DUNLIN_LOG_FILE=/data/dunlin.log` 将同一 JSON 日志写入文件；
+  配套变量：`DUNLIN_LOG_MAX_SIZE`（默认 `50MiB`）、`DUNLIN_LOG_MAX_BACKUPS`（默认 `5`，`0` 表示不保留旧文件）、
+  `DUNLIN_LOG_COMPRESS`（默认 `false`，轮转后 gzip）。按大小轮转并保留固定数量的备份；**不按时间清理**，如需按时间
+  清理请在宿主机配置 logrotate。配置了 `DUNLIN_LOG_FILE` 但无法打开文件（目录不存在/权限不足）时进程启动失败并报错，
+  不会静默改回 stdout；日志目录需要预先存在并可被运行用户（容器内 uid 10001）写入，例如 `/data`。
+- 日志不包含密码、私钥、token、恢复码、文件内容、命令文本或终端输出；详情见 [backend/README.md](../backend/README.md)。
+- 同一日志文件不支持多个进程同时写入（单实例部署即可）。
+
 ## 7. 备份与恢复
 
 数据在 `/data`（命名卷 `dunlin-data`，SQLite 文件 `dunlin.db` 及可能的 `-wal`/`-shm`）。
