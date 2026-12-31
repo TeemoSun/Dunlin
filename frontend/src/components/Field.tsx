@@ -1,4 +1,9 @@
-import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
+import type {
+  InputHTMLAttributes,
+  ReactNode,
+  SelectHTMLAttributes,
+  TextareaHTMLAttributes,
+} from 'react';
 import { useId } from 'react';
 import { cx } from '../lib/cx';
 
@@ -91,6 +96,38 @@ export function SelectField({
       >
         {children}
       </select>
+    </FieldShell>
+  );
+}
+
+type TextareaFieldProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'id'> & {
+  label: string;
+  hint?: string;
+  error?: string;
+  mono?: boolean;
+};
+
+export function TextareaField({
+  label,
+  hint,
+  error,
+  mono = false,
+  className,
+  rows = 3,
+  ...props
+}: TextareaFieldProps) {
+  const id = useId();
+  const describedBy = error ? `${id}-error` : hint ? `${id}-hint` : undefined;
+  return (
+    <FieldShell label={label} hint={hint} error={error} htmlFor={id}>
+      <textarea
+        id={id}
+        rows={rows}
+        className={cx('input', 'textarea-input', mono && 'mono-input', error && 'is-invalid', className)}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy}
+        {...props}
+      />
     </FieldShell>
   );
 }

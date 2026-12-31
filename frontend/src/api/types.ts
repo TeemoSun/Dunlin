@@ -88,3 +88,177 @@ export interface HostListResponse {
 export interface HostGroupListResponse {
   groups: HostGroup[];
 }
+
+/* ---------------------------------------------------------------------------
+ * Management pages (Servers, API keys, Audit, Settings). Field names follow
+ * backend/API.md exactly; nothing here is invented by the frontend.
+ * ------------------------------------------------------------------------- */
+
+export interface HostInput {
+  name: string;
+  group_id: number | null;
+  sort_order: number;
+  color: string;
+  icon: string;
+  notes: string;
+  address: string;
+  port: number;
+  username: string;
+  term: string;
+  env: Record<string, string>;
+  auth_type: 'password' | 'private_key';
+  jump_host_id: number | null;
+  proxy_type: 'none' | 'socks5' | 'http';
+  proxy_host: string;
+  proxy_port: number;
+  proxy_username: string;
+}
+
+export interface HostCredentialInput {
+  auth_type: 'password' | 'private_key';
+  password?: string;
+  private_key?: string;
+  passphrase?: string;
+}
+
+export interface HostGroupInput {
+  name: string;
+  sort_order: number;
+}
+
+export type TestResultCode =
+  | 'host_key_unverified'
+  | 'host_key_mismatch'
+  | 'credential_missing'
+  | 'credential_unreadable'
+  | 'private_key_invalid'
+  | 'private_key_passphrase_required'
+  | 'auth_failed'
+  | 'connection_failed'
+  | 'internal_error';
+
+export interface TestResultHostKey {
+  host_key: string;
+  algorithm: string;
+  fingerprint_sha256: string;
+  public_key: string;
+  trusted: boolean;
+}
+
+export interface TestResult {
+  ok: boolean;
+  latency_ms?: number | null;
+  server_version?: string;
+  code?: TestResultCode | string;
+  message?: string;
+  host_key?: TestResultHostKey;
+  pending_token?: string;
+  expected?: TestResultHostKey;
+}
+
+export interface TrustHostKeyInput {
+  token: string;
+}
+
+export interface TrustHostKeyResponse {
+  known_host: HostKey;
+}
+
+export type ApiKeyPermission =
+  | 'hosts'
+  | 'sessions'
+  | 'terminal_io'
+  | 'commands'
+  | 'sftp'
+  | 'metrics'
+  | 'audit';
+
+export type ApiKeyPermissions = Record<ApiKeyPermission, boolean>;
+
+export interface ApiKey {
+  id: number;
+  name: string;
+  prefix: string;
+  last4: string;
+  permissions: ApiKeyPermissions;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  revoked: boolean;
+}
+
+export interface ApiKeyListResponse {
+  api_keys: ApiKey[];
+}
+
+export interface ApiKeyCreateInput {
+  name: string;
+  permissions: ApiKeyPermissions;
+}
+
+export interface ApiKeyCreateResponse {
+  api_key: ApiKey;
+  /** Full secret. Returned by the server exactly once, in this response only. */
+  key: string;
+}
+
+export type AuditOutcome = 'success' | 'failure';
+
+export interface AuditEvent {
+  id: number;
+  created_at: string;
+  actor_user_id: number | null;
+  actor_username: string;
+  action: string;
+  outcome: AuditOutcome;
+  ip: string;
+  user_agent: string;
+  target_type: string;
+  target_id: string;
+  details: Record<string, unknown>;
+  request_id: string;
+}
+
+export interface AuditListResponse {
+  items: AuditEvent[];
+  next_before: number | null;
+}
+
+export interface AuditQuery {
+  limit?: number;
+  before?: number;
+  action?: string;
+  outcome?: AuditOutcome;
+  since?: string;
+  until?: string;
+}
+
+export interface AuthSessionEntry {
+  id: string;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  ip: string;
+  user_agent: string;
+  current: boolean;
+}
+
+export interface AuthSessionsResponse {
+  sessions: AuthSessionEntry[];
+}
+
+export interface ChangePasswordResponse {
+  sessions_revoked: number;
+}
+
+export interface TotpSetupResponse {
+  secret: string;
+  otpauth_url: string;
+  issuer: string;
+  account: string;
+}
+
+export interface TotpEnableResponse {
+  recovery_codes: string[];
+  recovery_codes_remaining: number;
+}

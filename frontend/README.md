@@ -1,15 +1,23 @@
-# Dunlin frontend — Phase 1
+# Dunlin frontend — management pages
 
 React + TypeScript + Vite implementation of the **Tideline** design system for
 Dunlin: a self-hosted web terminal whose SSH sessions live on the server, not in
 the browser tab.
 
-This phase delivers the application skeleton: design tokens and base
+The first phase delivered the application skeleton: design tokens and base
 components, a typed API client with CSRF handling, the full authentication
 lifecycle, the app shell with the real host list, bilingual copy, three-way
-theme preference, responsive layout, and tests. Terminal, SFTP, monitoring and
-host/API-key/audit management are **explicitly placeholders** for later phases
-and say so on screen.
+theme preference, responsive layout, and tests.
+
+The management-page phase (this worktree) replaces the four control-page
+placeholders with real, API-backed features: **Servers** (host CRUD, groups,
+write-only credentials, jump hosts, proxies, connection tests, host-key
+confirmation and recovery), **API keys** (one-time secrets, per-key
+permissions, revocation), **Audit log** (server-side filters, cursor paging,
+event detail), and **Settings** (password change, TOTP enrollment with QR and
+one-time recovery codes, active sessions, account facts). Terminal, SFTP and
+monitoring views remain explicit placeholders for later phases and say so on
+screen.
 
 Visual authority is [`../DESIGN.md`](../DESIGN.md); the approved static comp is
 [`../design/demo/`](../design/demo/). Tokens, fonts, the notched-ring mark and
@@ -171,13 +179,137 @@ The remembered post-login target is kept in memory only and consumed once
 | --- | --- |
 | `/setup`, `/login`, `/totp` | Implemented against the real API |
 | `/hosts/:id`, `/hosts/:id/files`, `/hosts/:id/monitor` | Shell implemented; each view is an explicit “arrives in a later phase” placeholder with no fake data |
-| `/servers` | Read-only list of real hosts/groups from the API, with a “Read-only in this phase” notice |
-| `/settings` | Working theme (System/Light/Dark) and language (English/中文) preferences, account facts, real sign-out; security section is a labelled placeholder |
-| `/keys`, `/audit` | Explicit placeholders |
+| `/servers` | Implemented: host list with groups/status/latency, create/edit/delete, groups dialog, write-only credentials, jump host/proxy, env vars, connection test, host-key trust and mismatch handling, Forget host key |
+| `/keys` | Implemented: list, create with one-time secret dialog, edit name/permissions, revoke; revoked keys stay listed read-only |
+| `/audit` | Implemented: real list, action/outcome filters, cursor pagination, expandable detail, empty/error states |
+| `/settings` | Implemented: password change, TOTP enrollment (QR + setup key + one-time recovery codes) and disable, active sessions, account facts, theme and language, sign-out |
 | unknown paths | Friendly 404 page |
 
 `/` opens the first host workspace when hosts exist (sorted by `sort_order`,
 `id`); otherwise it shows the empty-host state.
+
+## Management pages (this phase)
+
+All four control pages talk to the real API documented in
+[`../backend/API.md`](../backend/API.md). Field names and request shapes come from
+the API; nothing is invented by the UI.
+
+### Servers (`/servers`)
+
+- **List**: real hosts with group, `user@host[:port]`, connection (direct / via
+  jump host / via proxy), auth type, status dot and latency from `last_probe`.
+  A host that has never been probed shows “Not probed yet”, never a fake value.
+  The list is ordered by group `sort_order`, then host `sort_order`, then `id`.
+  Rows open the edit form; row actions run Test / Edit / Delete.
+- **Form**: name, group (+ Manage groups), host, port, username, auth type,
+  password or private key + passphrase, fixed host key (when pinned), TERM,
+  jump host, proxy (none/SOCKS5/HTTP + host/port/username/password), environment
+  variables, notes and sort order. Saves use `POST /hosts` or `PUT /hosts/{id}`
+  (full replace). The form keeps the draft on any failure and shows the
+  server's `ApiError` code/message, with localized copy for the common codes.
+  Client validation covers obvious cases only; the backend stays authoritative.
+- **Credentials are write-only**: the form never receives a stored value. An
+  existing credential shows “Stored ••••••••” with Replace / Remove; new values
+  are sent to `PUT /hosts/{id}/credential` (and `PUT /hosts/{id}/proxy-credential`)
+  after the host record is created/updated. Proxy passwords use their own
+  endpoint. A new host may be created without a credential and its credential
+  saved later.
+- **Connection test** (`POST /hosts/{id}/test`): `ok:true` shows latency and
+  server version. `host_key_unverified` opens the trust dialog with host:port,
+  algorithm, SHA-256 fingerprint, public key and the 10-minute window, stating
+  that no credentials were sent before trust; **Trust key and connect** calls
+  `POST /known-hosts/trust`, then re-tests. `host_key_mismatch` shows the pinned
+  and observed fingerprints side by side, offers **no trust action**, and gives
+  the recovery path: Forget host key (`DELETE /known-hosts/{id}`), then test
+  again to confirm the new key as a first connection. Other result codes
+  (`credential_missing`, `auth_failed`, `connection_failed`, …) map to readable
+  causes and next steps. Trusting never overwrites a mismatch.
+- **Groups**: create / rename / delete from the Manage groups dialog. Deleting a
+  group leaves its hosts ungrouped (stated in the confirmation); the backend
+  enforces uniqueness (`group_name_taken`).
+- **Delete** asks for confirmation and states that deleting a server does not
+  remove its pinned host key from `known_hosts`.
+- **Multi-step saves**: when a new server is created but the follow-up
+  credential write fails, the created host is remembered and a retry updates it
+  instead of creating a duplicate; no typed input is lost.
+- Jump-host candidates exclude the edited host, any host whose chain loops
+  through it, and chains that would exceed 5 hops; choosing a proxy clears the
+  jump host and vice versa, mirroring the API's mutual exclusion.
+
+### API keys (`/keys`)
+
+- **List**: name, prefix…last4, permission summary, created, last used, status.
+  Full secrets are never listed or re-fetched.
+- **Create**: name and the seven permissions (`hosts`, `sessions`,
+  `terminal_io`, `commands`, `sftp`, `metrics`, `audit`) with the demo's
+  labels/descriptions. The create response's `key` is shown **once** in a dialog
+  with a copy button and a clear “only shown once” warning. It lives only in
+  component state — never in `localStorage`/`sessionStorage`, never re-requested;
+  closing the dialog discards it. If it is lost, revoke and create a new key.
+- **Edit**: `PUT /api-keys/{id}` with name and permissions. **Revoke** asks for
+  confirmation (`POST /api-keys/{id}/revoke`); revoked keys stay in the list,
+  open read-only, and their fields/save/revoke actions are disabled. Name
+  conflicts (`api_key_name_taken`) and key limits surface as readable copy.
+
+### Audit log (`/audit`)
+
+- Real `GET /audit-logs` list: time, readable action label (raw action string
+  kept beneath), actor, outcome badge, source IP, target (`type:id`).
+- Filters send `action` and `outcome` to the API (the action list is the known
+  set from API §6 plus an “All actions” option); Clear filters restores the full
+  list. Unknown actions keep their raw string — no fabricated labels.
+- Selecting an event expands its `details` as key/value items plus request ID
+  and user agent. Values are rendered as text by React (no HTML injection);
+  the backend already redacts sensitive fields.
+- Cursor pagination with `before=<next_before>`; duplicates are de-duplicated
+  by `id`. Distinct empty states for “no audit events yet” vs “no events match
+  these filters”, plus a load error with retry.
+
+### Settings (`/settings`)
+
+- **Password**: current + new + confirmation. Client checks length (12–256) and
+  confirmation; the server checks `invalid_current_password` and rate limits.
+  Success states that other sessions were signed out (count) while this session
+  stays signed in, and refreshes `/auth/me` and the session list.
+- **Two-factor authentication**: status row from `/auth/me`. Enrollment starts
+  with the current password (`POST /auth/totp/setup`), shows the real QR code
+  generated locally by `qrcode` as a PNG `data:` URL (CSP `img-src data:`), the
+  formatted setup key, the `otpauth://` URI and manual-entry guidance, then
+  confirms with current password + 6-digit code (`POST /auth/totp/enable`).
+  The 10 recovery codes are shown **once** in a dialog with Copy all / Download
+  `.txt`, and are discarded when the dialog closes; they are never persisted or
+  re-requested. A rejected enable code keeps the QR/form so the user can retry
+  without a new secret. Disable uses password + current code or recovery code
+  (`POST /auth/totp/disable`) after confirmation.
+- **Active sessions**: `GET /auth/sessions` list (device/user agent, IP,
+  created, last seen, expires, “This device” marker). Revoking another session
+  asks for confirmation (`DELETE /auth/sessions/{id}`); the current session has
+  no revoke action here (sign out from the account panel). Empty, loading and
+  error states included.
+- **Account**: username, role, password-changed time, TOTP status; sign-out
+  unchanged. Theme and language reuse the existing `ThemeOptions` /
+  `LanguageOptions`. The two-column settings layout is preserved and collapses
+  to one column below 980px.
+
+### Shared management building blocks
+
+- `src/components/Dialog.tsx` — modal dialog (52% ink backdrop, 1px line, no
+  shadow) with Escape/backdrop close, initial focus inside, Tab trap and focus
+  restore to the opener.
+- `src/components/Checkbox.tsx` — labelled checkbox with optional description
+  (used by the permission grid).
+- `src/components/Field.tsx` gained `TextareaField`; `Icon.tsx` gained
+  `chevron-right`.
+- `src/styles/management.css` — all new management-page styles; shared
+  `components.css` is unchanged.
+- `src/api/endpoints.ts` / `types.ts` — appended management endpoints and types
+  per API.md; `src/i18n/errors.ts` maps the new error codes; `messages.ts` gained
+  `en`/`zh` keys at the end of each object.
+- `src/lib/format.ts` (dates) and `src/lib/browser.ts` (clipboard/download, no
+  persistence).
+- `AuthProvider` gained `refreshSession()` (re-read `/auth/me` after account
+  changes); `HostsProvider` gained `setHosts`/`setGroups` for immediate list
+  updates after mutations, and `reload()` for a consistent refresh.
 
 ## Theme, language and self-hosted assets
 
@@ -316,24 +448,70 @@ backend is required. Covered:
   from `/login`.
 - `src/pages/shell.test.tsx` — grouped host rail with status/address/latency,
   empty host state, retry on host failure, Terminal/Files/Monitor switches,
-  unknown host state, 404, Servers read-only list, API keys/Audit placeholders,
-  settings theme and language switches, topbar theme cycling, mobile drawer
-  open/focus/Escape/focus restore.
+  unknown host state, 404, Servers list + edit form, API keys and Audit empty
+  states, settings theme and language switches, topbar theme cycling, mobile
+  drawer open/focus/Escape/focus restore.
+- `src/api/endpoints.test.ts` — management endpoint wrappers: methods, paths,
+  bodies, CSRF headers and audit query-string construction (host CRUD,
+  credential/proxy-credential, test/trust/known-host delete, groups, API keys,
+  audit, password, TOTP, sessions).
+- `src/pages/servers.test.tsx` — list (status/latency/group, unknown when never
+  probed), onboarding empty state, create → credential write, failed save keeps
+  the draft and shows the API error, client-side validation, delete confirmation
+  and known_hosts note, connection test success, host-key trust dialog →
+  `known-hosts/trust` → retest, pinned-key Forget action, mismatch dialog with
+  no trust action, auth failure guidance, private key/env save, jump/proxy
+  exclusivity and loop filtering, credential/proxy removal, group create/rename/
+  delete and name conflict.
+- `src/pages/keys.test.tsx` — list with prefix/last4 and revoked state, one-time
+  key dialog (copy, closes, discarded, nothing in `localStorage`), permission
+  validation, name-conflict keeping the form, PUT name/permission edit, revoke
+  confirmation disabling further edits, revoked key read-only view.
+- `src/pages/audit.test.tsx` — real rows with readable labels and raw action
+  fallback, XSS-safe detail expansion, filters hitting the API, empty filtered
+  state with Clear filters, cursor pagination and de-duplication, empty and
+  retryable error states.
+- `src/pages/settings.test.tsx` — password change validation and
+  `sessions_revoked` notice, `invalid_current_password`, TOTP enrollment (QR,
+  setup key, no persistence, enable → recovery codes shown once → discarded,
+  status refresh), rejected enable code keeping the QR, malformed code, disable
+  with confirmation and error retention, active sessions list/current marker/
+  revoke, session load error with refresh, account facts.
 
-## Current scope and placeholders
+## Current scope and limitations
 
 Implemented: scaffold, design system and base components, API client, auth
 lifecycle (setup / login / MFA / logout / session restore / guards), app shell
-with real host list, three-way theme, bilingual copy, responsive shell, tests,
-this README.
+with real host list, three-way theme, bilingual copy, responsive shell, and the
+four management pages above (Servers, API keys, Audit log, Settings security),
+with tests and this README.
 
-Placeholders (explicitly labelled on screen): Terminal, Files and Monitor views;
-Servers editing; API keys; Audit log; Settings security (password, TOTP,
-sessions). Not started in this phase: host CRUD forms, TOTP enrollment and
-recovery codes, host-key confirmation/pinning, session drawer and tabs,
-terminal WebSocket, SFTP, monitoring charts, mobile terminal key bar, PWA,
-WebGL, font settings, custom themes, additional languages, accessibility
-audit, Go embed.
+Known limitations / not implemented in this phase:
+
+- **Quick connect** (connection test without saving, `POST /ssh/test`) has no
+  UI; the Servers form creates/edits saved hosts only. The API supports it for
+  connection testing but not for terminal sessions.
+- **Server list drag-to-reorder** is not implemented; ordering uses the API's
+  `sort_order` (editable per host and per group in the forms). The list itself
+  is not draggable.
+- **Host color/icon** are preserved on save but not editable in the form (the
+  demo's color/icon swatches are not part of this phase); notes and sort_order
+  are editable. The API accepts color/icon as free-form strings.
+- **Audit time-range filters** (`since`/`until`) are supported by the API and
+  the endpoint wrapper, but the UI only exposes action and outcome; no date
+  picker in this phase.
+- **Audit action filter** is a fixed list of known API §6 actions; an action
+  not on the list cannot be selected (unknown actions still render if returned).
+- **TOTP recovery-code count**: `/auth/me` does not expose remaining recovery
+  codes, so Settings states that codes were shown once and does not show a
+  remaining count (unlike the static demo).
+- Revoking the **current** session is not offered in Settings (sign-out is the
+  explicit way out), matching the API's “current clears the cookie” behavior.
+- The **session drawer / terminal tabs**, Terminal, Files and Monitor views are
+  still labelled placeholders from the previous phase.
+- Accessibility is baseline (labels, focus, dialog Escape/trap/restore), not a
+  dedicated audit; PWA/native/WebGL/custom themes/additional languages remain
+  out of scope.
 
 ## Manual visual check performed
 
@@ -354,15 +532,41 @@ sessions keep running. No shadows, no glow, no overflow at 390px, the rail
 stays dark in light mode, and the notched ring/fonts render from the local
 files. Mobile Servers horizontal-scrolls its table by design.
 
+### Management-page check (this phase)
+
+Against the real backend (temporary port 18089, temporary data directory,
+random `DUNLIN_ENCRYPTION_KEY`) through the Vite dev server, driven with
+headless Chrome over CDP at 1440×900 and 390×844, dark and light, English and
+Chinese:
+
+- Servers list + edit form, group dialog, real `host_key_unverified` trust
+  dialog against a temporary user-mode `sshd` (trust → re-test succeeded),
+  host_key mismatch dialog, API keys (create → one-time dialog, revoke
+  confirmation), Audit list + expanded detail, Settings (TOTP enrollment with a
+  real QR and one-time recovery codes, active sessions, account panel),
+  password-change validation, key one-time dialog on mobile, trust dialog on
+  mobile.
+- Chinese and light-theme renders for Servers, API keys, Audit and Settings;
+  mobile renders for Servers, API keys, Audit, Settings and the dialogs.
+- The TOTP secret and recovery codes were verified absent from
+  `localStorage` after the flow.
+
+Findings acted on: made the audit event label and raw action a two-line row and
+kept the time column on one line; put the scroll containers in a containing
+block so visually hidden table labels no longer widened the document on narrow
+screens (all pages now report `scrollWidth === clientWidth` at 390px); moved
+the current-session explanation into the section description and shortened its
+note; ordered mobile dialog actions Cancel-first; surfaced “Never used” and
+“last used {date}” consistently in the key panel.
+
 Screenshots were for inspection only and are not committed. `impeccable detect`
-over `frontend/src`, `frontend/index.html` and `frontend/public/theme-init.js`
-reported 0 findings; its URL scan could not launch Chromium under this
-machine's sandbox, so the rendered checks above were done with Chrome headless
-instead.
+over `frontend/src` reported 0 findings.
 
 ## Dependencies
 
-Runtime: `react@19.3.1`, `react-dom@19.3.1`.
+Runtime: `react@19.3.1`, `react-dom@19.3.1`, `qrcode@1.5.4` (used locally to
+render the TOTP enrollment QR as a PNG data URL; MIT, already in the
+package.json/lockfile for this phase — no new dependency was added).
 Dev: `vite@7.3.8`, `@vitejs/plugin-react@5.2.0`, `typescript@5.9.3`,
 `vitest@5.1.2`, `jsdom@31.3.0`, `@testing-library/react@16.3.3`,
 `@testing-library/user-event@14.6.15`, `@testing-library/jest-dom@8.0.0`,
@@ -386,3 +590,8 @@ MIT; no Sshwifty/Nexus Terminal code or assets were used.
   auto-refresh in this phase.
 - The `theme-init.js` script sets `data-theme` and `lang` before React mounts;
   React then takes over and keeps them in sync with the stored preferences.
+- Management pages use the API's `sort_order` rather than drag-and-drop for
+  host/group ordering.
+- `host_key_unverified` / `host_key_mismatch` are also rendered from the
+  Servers form's Test action (no separate full-screen route in this phase);
+  the same dialog covers both the first-connection and changed-key cases.

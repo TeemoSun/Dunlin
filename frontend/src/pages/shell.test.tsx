@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { makeGroup, makeHost, mockApi, requests } from '../test/fixtures';
+import { jsonResponse, makeGroup, makeHost, mockApi, requests } from '../test/fixtures';
 import { renderApp } from '../test/renderApp';
 
 function authenticatedRoutes(
@@ -13,6 +13,9 @@ function authenticatedRoutes(
     'GET /api/v1/auth/me': () => requests.me(),
     'GET /api/v1/hosts': () => requests.hosts(hosts),
     'GET /api/v1/host-groups': () => requests.groups(groups),
+    'GET /api/v1/api-keys': () => jsonResponse(200, { api_keys: [] }),
+    'GET /api/v1/audit-logs?limit=50': () => jsonResponse(200, { items: [], next_before: null }),
+    'GET /api/v1/auth/sessions': () => jsonResponse(200, { sessions: [] }),
     ...overrides,
   });
 }
@@ -124,14 +127,15 @@ describe('host workspace', () => {
 });
 
 describe('control pages', () => {
-  it('lists real hosts on Servers and explains the read-only phase', async () => {
+  it('lists real hosts on Servers and opens the edit form', async () => {
     authenticatedRoutes();
     renderApp('/servers');
 
     expect(await screen.findByRole('heading', { name: 'Servers' })).toBeInTheDocument();
     expect(await screen.findByRole('cell', { name: /atlas/ })).toBeInTheDocument();
-    expect(screen.getByText('Read-only in this phase')).toBeInTheDocument();
-    expect(screen.getByText('Hosts on this server: 1')).toBeInTheDocument();
+    expect(screen.getByText('1 hosts · 1 groups')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Edit server' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add server' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to hosts' })).toBeInTheDocument();
   });
 
@@ -145,13 +149,13 @@ describe('control pages', () => {
       'aria-current',
       'page',
     );
-    expect(screen.getByText('API key management arrives in a later phase')).toBeInTheDocument();
+    expect(await screen.findByText('No API keys yet')).toBeInTheDocument();
   });
 
-  it('has placeholders for API keys and Audit without fake data', async () => {
+  it('shows the real audit log empty state without fake events', async () => {
     authenticatedRoutes();
     renderApp('/audit');
-    expect(await screen.findByText('The audit log arrives in a later phase')).toBeInTheDocument();
+    expect(await screen.findByText('No audit events yet')).toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 });
