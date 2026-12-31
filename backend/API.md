@@ -1,10 +1,10 @@
 # Dunlin 后端 API（当前实现）
 
 > 适用范围：BT1「后端基础与认证」+ BT2「主机、凭据与 SSH 连接」+ BT3「终端会话保活与 WebSocket」+ BT4「SFTP 文件管理」+
-> BT5「监控采集与保留」+ BT6 Phase 1「API Key 管理与 Agent API（主机/会话/终端交互/一次性命令/审计读取）」。
+> BT5「监控采集与保留」+ BT6「API Key 管理与 Agent API（主机/会话/终端交互/一次性命令/SFTP/监控读取/审计读取）」。
 > 当前暴露认证、会话、TOTP、审计查询、主机/分组/凭据/known_hosts、SSH 连接测试与快速连接、终端会话 REST 接口与
-> 终端 WebSocket、SFTP 文件浏览/上传/下载/操作/预览接口、主机监控读取接口（5D）、API Key 管理与 Agent API（5E）、
-> 健康检查；Agent API 的 `sftp`/`metrics` 端点在 Phase 2 接入。实现与本文不一致时以实现为准并请提 issue/修正文档。
+> 终端 WebSocket、SFTP 文件浏览/上传/下载/操作/预览接口、主机监控读取接口（5D）、API Key 管理与 Agent API（5E，
+> 含 SFTP 与监控读取）、健康检查。实现与本文不一致时以实现为准并请提 issue/修正文档。
 >
 > 接口路径全部为 `/api/v1/...`，仅 `/healthz` 例外。基地址即部署访问源（如 `https://dunlin.example.com`）。
 > 子路径部署（`BASE_PATH`）不支持。
@@ -968,6 +968,7 @@ SFTP 接口用于浏览、上传、下载、操作和预览已保存主机上的
 - 路径中的控制字符、非法 UTF-8、超过 4096 字节的路径返回 `400 validation_error`，在连接前拒绝；这防止名称里的
   CR/LF 破坏响应头或日志。单个文件名用于 rename/upload/zip 时不能包含 `/` 或 `\`，长度不超过 255 字节。
 - 所有接口需要登录会话 Cookie；写操作（POST）需要 `X-CSRF-Token`（与其它接口相同，见第 2 节）。`GET`/`HEAD` 不需要。
+  同样的能力另提供 Agent API 版本（`/api/v1/agent/sftp/...`，Bearer + `sftp` 权限，见 5E.9），两者复用同一服务层与限制。
 - 请求/响应均为 JSON（除上传 body 与下载/zip/预览内容流）。**上传是 `application/octet-stream` 原始 body**，不是 JSON、
   不是 multipart；JSON 接口仍拒绝未知字段与尾随数据。
 - 目录 `Entry` 对象：
@@ -1410,7 +1411,8 @@ GET 类错误使用统一 error 格式；请求体规则同第 1 节。
 - **读写与并发**：SQLite 单连接池；每样本一个事务写两表 + 状态（一次提交），读取为聚合查询；清理按批短事务。
 - **限制**：只面向提供 Linux `/proc` 的目标机；非 Linux 主机记为 `unsupported_host`；
   容量/网络/磁盘 I/O 为**求和后的单一标量**，不按挂载点/网卡/设备分行；温度只识别常见 hwmon 名称；
-  采集脚本的采样窗口至少 1 秒；监控读取接口只有 Cookie 会话鉴权（Agent API 的 `metrics` 权限端点将在 Phase 2 接入）；
+  采集脚本的采样窗口至少 1 秒；监控读取接口用 Cookie 会话鉴权，Agent API 另提供 `metrics` 权限的只读端点
+  （路径与参数相同，位于 `/api/v1/agent/` 下，见 5E.10）；
   读取接口不写审计（避免监控页轮询产生噪声）；采集本身也不逐条写审计，仅写服务端日志。
 - **变更与退避重置**：修改主机配置、重写/清除凭据或重新固定/删除 known_hosts 记录都会被视为宿主变化，
   采集器下一次调度即重置该主机的失败计数与退避并尽快重试。
@@ -1424,7 +1426,7 @@ GET 类错误使用统一 error 格式；请求体规则同第 1 节。
 - 读取接口返回的字段不包含凭据、SSH 地址以外的连接秘密或命令输出。
 - 读取接口沿用现有 Cookie 会话鉴权与同源策略；GET 不需要 CSRF token；所有读取响应带 `Cache-Control: no-store`。
 
-## 5E. Agent API 与 API Keys（BT6 Phase 1）
+## 5E. Agent API 与 API Keys（BT6）
 
 Agent API 供脚本与智能体调用。它与 Web 管理 API 是**两套互不通用**的鉴权面：
 
@@ -1492,8 +1494,8 @@ Agent API 供脚本与智能体调用。它与 Web 管理 API 是**两套互不�
 | `sessions` | 终端会话列表/创建/获取/重命名/挂起/恢复/结束/清理已结束记录 |
 | `terminal_io` | 终端交互：WebSocket 接入（读取回放/快照/实时输出、发送输入、resize、ping/pong） |
 | `commands` | 一次性命令执行（`POST /api/v1/agent/commands`） |
-| `sftp` | SFTP 文件操作（**Phase 2 接入**；当前没有对应端点，Key 可配置但暂无可调用入口） |
-| `metrics` | 读取监控历史（**Phase 2 接入**；同上） |
+| `sftp` | SFTP 文件操作：浏览、上传、下载（含单文件 Range/多文件 zip）、重命名/复制/移动/删除/chmod、预览（`/api/v1/agent/sftp/...`） |
+| `metrics` | 读取监控数据：历史/最新快照/Top 进程/采集状态（`/api/v1/agent/monitoring/...`、`/api/v1/agent/hosts/{id}/monitoring/...`） |
 | `audit` | 读取审计日志（`GET /api/v1/agent/audit-logs`） |
 
 **`sessions` 与 `terminal_io` 的边界**：
@@ -1507,18 +1509,24 @@ Agent API 供脚本与智能体调用。它与 Web 管理 API 是**两套互不�
 
 权限矩阵（Agent 端点 × 权限；✔ = 需要该权限）：
 
-| 端点 | `hosts` | `sessions` | `terminal_io` | `commands` | `audit` |
-| --- | :-: | :-: | :-: | :-: | :-: |
-| `GET/POST /agent/hosts`、`GET/PUT/DELETE /agent/hosts/{id}`、`POST /agent/hosts/{id}/test` | ✔ | | | | |
-| `PUT/DELETE /agent/hosts/{id}/credential`、`PUT/DELETE /agent/hosts/{id}/proxy-credential` | ✔ | | | | |
-| `GET/POST /agent/host-groups`、`PUT/DELETE /agent/host-groups/{id}` | ✔ | | | | |
-| `GET /agent/known-hosts`、`POST /agent/known-hosts/trust`、`DELETE /agent/known-hosts/{id}` | ✔ | | | | |
-| `GET/POST /agent/terminal/sessions`、`GET/PUT/DELETE /agent/terminal/sessions/{id}`、`POST .../suspend|resume|end` | | ✔ | | | |
-| `GET /agent/terminal/sessions/{id}/ws` | | ✔ | ✔ | | |
-| `POST /agent/commands` | | | | ✔ | |
-| `GET /agent/audit-logs` | | | | | ✔ |
+| 端点 | `hosts` | `sessions` | `terminal_io` | `commands` | `sftp` | `metrics` | `audit` |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| `GET/POST /agent/hosts`、`GET/PUT/DELETE /agent/hosts/{id}`、`POST /agent/hosts/{id}/test` | ✔ | | | | | | |
+| `PUT/DELETE /agent/hosts/{id}/credential`、`PUT/DELETE /agent/hosts/{id}/proxy-credential` | ✔ | | | | | | |
+| `GET/POST /agent/host-groups`、`PUT/DELETE /agent/host-groups/{id}` | ✔ | | | | | | |
+| `GET /agent/known-hosts`、`POST /agent/known-hosts/trust`、`DELETE /agent/known-hosts/{id}` | ✔ | | | | | | |
+| `GET/POST /agent/terminal/sessions`、`GET/PUT/DELETE /agent/terminal/sessions/{id}`、`POST .../suspend|resume|end` | | ✔ | | | | | |
+| `GET /agent/terminal/sessions/{id}/ws` | | ✔ | ✔ | | | | |
+| `POST /agent/commands` | | | | ✔ | | | |
+| `GET /agent/sftp/hosts/{host}/list`、`GET .../preview`、`GET .../preview/content`、`HEAD .../preview/content` | | | | | ✔ | | |
+| `GET/HEAD /agent/sftp/hosts/{host}/download`、`POST .../download/zip` | | | | | ✔ | | |
+| `POST /agent/sftp/hosts/{host}/mkdir|rename|copy|move|delete|chmod|upload` | | | | | ✔ | | |
+| `GET /agent/monitoring/status` | | | | | | ✔ | |
+| `GET /agent/hosts/{id}/monitoring/history`、`.../latest`、`.../processes` | | | | | | ✔ | |
+| `GET /agent/audit-logs` | | | | | | | ✔ |
 
-（`sftp` 与 `metrics` 在 Phase 2 接入对应端点；Phase 1 没有需要它们的端点，配置它们是合法的但不会放行任何 Phase 1 端点。）
+所有 Agent 端点都同时要求有效 Bearer Key（否则 401 `invalid_api_key`）；表中的权限按端点检查，缺一个或多个时 403
+`permission_denied` 并在 `required_permissions` 中列出。
 
 ### 5E.3 Agent API 通用约定
 
@@ -1531,8 +1539,8 @@ Agent API 供脚本与智能体调用。它与 Web 管理 API 是**两套互不�
   {"error":{"code":"permission_denied","message":"The API key does not have the required permission: terminal_io.","required_permissions":["terminal_io"]}}
   ```
 - 权限检查先于任何业务处理/请求体解析；`401`（Key 无效）先于 `403`。
-- 未知路径/错误方法 → `404 not_found`（与全站一致）；未知 Agent 子路径（如 `/agent/sftp/...`、`/agent/metrics/...`）
-  在 Phase 1 同样返回 `404`。
+- 未知路径/错误方法 → `404 not_found`（与全站一致）；未知 Agent 子路径（例如拼错的 `/agent/sftp/...` 或
+  `/agent/monitoring/...` 路径、或对只读监控端点使用 POST）返回 `404`。
 
 ### 5E.4 主机（权限 `hosts`）
 
@@ -1645,14 +1653,82 @@ Agent API 供脚本与智能体调用。它与 Web 管理 API 是**两套互不�
 条目字段与脱敏规则沿用第 6 节；Agent 操作产生的条目的 actor 为 `api_key:<name>`、`actor_user_id=null`、`details.api_key_id`。
 不返回任何凭据、密钥或会话令牌。
 
-### 5E.9 安全要点
+### 5E.9 SFTP 文件操作（权限 `sftp`）
+
+路径、请求/响应体、限制、结果码与 5C 完全相同，只是命名空间为 `/api/v1/agent/sftp/hosts/{host}/...`，鉴权为
+`Authorization: Bearer`（不认 Cookie，拒绝带 `Origin`）；**不**使用 `X-CSRF-Token`。复用同一 `sftp.Service`，因此连接走
+`hosts.DialHost`（凭据/代理/跳板机/逐跳 known_hosts 校验）、并发限制 `DUNLIN_SFTP_MAX_CONCURRENT`、超时、
+`DUNLIN_SFTP_*` 大小/数量限制全部一致。
+
+| 方法/路径（`/api/v1/agent` 下） | 说明 | 审计 |
+| --- | --- | --- |
+| `GET /sftp/hosts/{host}/list?path=...` | 列目录（`ListResult`，同 5C.2） | 否 |
+| `GET/HEAD /sftp/hosts/{host}/download?path=...` | 单文件流式下载，支持单 Range、`ETag`/`If-Range`、206/416（同 5C.5） | 否 |
+| `POST /sftp/hosts/{host}/download/zip`（JSON `{"paths":[...]}`） | 多选流式 zip（同 5C.6，`Accept-Ranges: none`、无 `Content-Length`） | 否 |
+| `GET /sftp/hosts/{host}/preview?path=...` | 预览清单（同 5C.7）；**`content_url` 指向 Agent 命名空间**（`/api/v1/agent/sftp/hosts/{host}/preview/content?...`），因为 Agent 客户端无 Cookie | 否 |
+| `GET/HEAD /sftp/hosts/{host}/preview/content?path=...` | 仅图片/PDF 原始字节（沙盒 CSP、`nosniff`），文本/HTML/SVG → `422 not_previewable` | 否 |
+| `POST /sftp/hosts/{host}/mkdir`（`{"path"}`） | 创建一层目录 → 201 Entry | `sftp.mkdir` |
+| `POST /sftp/hosts/{host}/rename`（`{"path","new_name"}`） | 同目录改名 → 200 Entry | `sftp.rename` |
+| `POST /sftp/hosts/{host}/copy`（`{"from","to","recursive"}`） | 复制 → 200 Entry | `sftp.copy` |
+| `POST /sftp/hosts/{host}/move`（`{"from","to"}`） | 移动/改名 → 200 Entry | `sftp.move` |
+| `POST /sftp/hosts/{host}/delete`（`{"paths":[...],"recursive"}`） | 删除 → 200 `{"deleted":n}` | `sftp.delete` |
+| `POST /sftp/hosts/{host}/chmod`（`{"path","mode"}`） | 修改权限（`0000`–`0777`） | `sftp.chmod` |
+| `POST /sftp/hosts/{host}/upload?path=...[&overwrite=true]` | 原始文件字节流式上传（`application/octet-stream`，非 JSON）→ 201 `UploadResult` | `sftp.upload`（成功时，含字节数） |
+
+- 权限：以上全部需要 `sftp`；缺权限 403 `permission_denied` + `required_permissions:["sftp"]`。
+- **错误码与 5C 完全一致**：连接层 `409 host_key_unverified`（带 `host_key` + `pending_token`）、`409 host_key_mismatch`
+  （带 `host_key` + `expected`，**无** pending token）、`409 credential_missing`、`502 auth_failed`/`connection_failed`/
+  `credential_unreadable`/`private_key_invalid`/`private_key_passphrase_required`；远端 `404 no_such_file`、
+  `403 permission_denied`（远端权限拒绝；注意与 Agent 的 `permission_denied` 同码但语义不同，后者只表示 Key 权限）、
+  `409 file_exists`/`is_directory`/`not_directory`/`directory_not_empty`、`422 not_supported`/`not_previewable`/`too_many_files`、
+  `502 remote_failure`/`remote_io_error`；本地 `400 validation_error`/`recursive_required`/`path_not_allowed`、`413 file_too_large`、
+  `416 invalid_range`、`429 too_many_sftp_requests`（带 `Retry-After: 1`）、`504 sftp_timeout`；主机不存在 `404 not_found`。
+  路径中的控制字符/非法 UTF-8/过长路径在连接前 `400 validation_error`；`~` 不展开；路径不做沙箱（范围即 SSH 账号权限）。
+- 审计：仅写操作（上表）在成功时写 `sftp.mkdir/rename/copy/move/delete/chmod/upload`，**actor 为 API Key**
+  （`actor_user_id=null`、`actor_username="api_key:<name>"`、`details.api_key_id`），`details` 其余字段、目标
+  （`host` + 主机 id）与 5C.1 相同；**不包含文件内容**；列表/下载/zip/预览不写审计；失败不写审计。
+- 上传的流式 body 上限与超时：`DUNLIN_SFTP_MAX_UPLOAD_BYTES`、`DUNLIN_SFTP_TRANSFER_TIMEOUT`；下载/zip/预览不落盘；
+  断点续传只支持单文件 `Range`，zip 不支持续传（同 5C.8）。
+- `content_url` 改写只影响预览清单中的 URL；直接把 Web 命名空间 URL 拿来用 Bearer 调用会得到 `401 unauthenticated`
+  （Web SFTP 只认 Cookie）。
+
+### 5E.10 监控读取（权限 `metrics`）
+
+路径、查询参数、响应结构与结果码与 5D 完全相同，只是命名空间为 `/api/v1/agent/...`，鉴权为 `Authorization: Bearer`；
+只提供 `GET`（监控写入/采集不通过 Agent API 暴露），读取不写审计。
+
+| 方法/路径（`/api/v1/agent` 下） | 对应 5D | 说明 |
+| --- | --- | --- |
+| `GET /monitoring/status` | `GET /api/v1/monitoring/status` | 所有已保存主机的采集状态（`StatusList`） |
+| `GET /hosts/{id}/monitoring/history` | `GET /api/v1/hosts/{id}/monitoring/history` | 历史时序；`range` 或 `from`/`to`、`bucket`（`auto` 或秒）、`max_points`（1–1440） |
+| `GET /hosts/{id}/monitoring/latest` | `GET /api/v1/hosts/{id}/monitoring/latest` | 最新快照与采集状态（`Snapshot`） |
+| `GET /hosts/{id}/monitoring/processes` | `GET /api/v1/hosts/{id}/monitoring/processes` | Top-N 进程；`?at=RFC3339` 精确匹配采样时间；无匹配 `404 sample_not_found` |
+
+- 权限：以上全部需要 `metrics`；缺权限 403 `permission_denied` + `required_permissions:["metrics"]`。
+- 错误码与 5D 一致：`400 validation_error`（range/bucket/from/to/max_points/at 非法；`bucket=1` 在范围内产生过多点等）、
+  `404 not_found`（主机不存在/路径 id 非法）、`404 sample_not_found`（`at` 无匹配采样）、`503 monitoring_unavailable`
+  （未配置监控服务）。监控未启用时 `status` 返回 `enabled:false`、主机状态 `disabled`；不存在的指标为 `null`（不伪造 0）。
+- 只读：不写审计，不触发采集，不改变保留/退避状态；Agent API 不提供触发采集、修改保留或主机开关的入口。
+- 监控口径（采样窗口、聚合、Top N、保留期）见 5D.1/5D.6；Agent API 直接读取同一 SQLite 数据。
+
+### 5E.11 安全要点（SFTP/监控补充）
+
+- Agent SFTP 复用 `sftp.Service` 与 `hosts.DialHost`，不存在绕过 known_hosts 的路径；`host_key_unverified` 的
+  `pending_token` 仍需通过 `POST /api/v1/agent/known-hosts/trust`（`hosts` 权限）或 Web 管理 API 确认。
+- Agent SFTP 预览的 `content_url` 已指向 Agent 命名空间；预览内容仍带 `Content-Security-Policy: default-src 'none'; sandbox`
+  与 `nosniff`，主动内容（HTML/SVG/文本）不以可执行 MIME 返回。
+- Agent 监控端点只读；不暴露采集脚本、主机凭据或连接细节。监控错误消息不包含 SSH 凭据。
+- 审计/日志仍不含 API Key、文件内容、命令输出或凭据；SFTP 写审计以 `api_key:<name>` 归属。
+
+### 5E.12 安全要点（通用）
 
 - 完整 API Key 只在创建响应出现一次；数据库只存 SHA-256；日志只记录请求方法/路径/状态/耗时，不含 `Authorization` 头/请求体；
   审计/错误响应不回显 Key。测试覆盖“Key 不进入日志、数据库、审计、响应”。
 - 哈希比较使用 `crypto/subtle` 常量时间比较；前缀只是索引，不是认证依据。
 - `last_used_at` 最多每 60 秒写库一次（内存节流），不因每次请求写库。
 - Agent API 与 Web 管理 API 鉴权互斥（Cookie vs Bearer），不能互相越权；Agent API 拒绝带 `Origin` 的请求。
-- 不实现（未批准，不在 Phase 1）：多用户/ACL、Key 过期/轮换、Rate limit、IP 白名单、Key 作用域到具体主机。
+- Agent SFTP/监控端点复用 Web 的服务层与错误映射（见 5E.10、5E.11）；幂等读不写审计，写操作写审计并归属 API Key。
+- 不实现（未批准）：多用户/ACL、Key 过期/轮换、Rate limit、IP 白名单、Key 作用域到具体主机。
 
 ## 6. 审计动作与字段
 
@@ -1699,10 +1775,11 @@ Agent API 供脚本与智能体调用。它与 Web 管理 API 是**两套互不�
 | `agent.command.executed` | Agent 一次性命令已执行（含非零退出/超时） | `success` | `api_key_id`、`host_name`、`exit_code`（超时为 `null`）、`duration_ms`、`timed_out`、`truncated`、`stdout_bytes`、`stderr_bytes`；**不含命令文本与输出** | `host` + 主机 id |
 | `agent.command.failed` | Agent 一次性命令未能执行（连接/主机密钥/认证/取消等） | `failure` | `api_key_id`、`host_name`、`reason`（连接层结果码如 `host_key_unverified`、`auth_failed`） | `host` + 主机 id |
 
-**Agent API 审计的 actor**：Agent 发起的写操作（主机 CRUD/凭据/分组/known_hosts、终端会话生命周期、命令、WS 接入/断开）复用各自已有的
-`host.*` / `host_group.*` / `known_host.*` / `terminal.session.*` 动作名，但 actor 不是管理员：`actor_user_id` 为 `null`、
-`actor_username` 为 `api_key:<Key 名称>`，并在 `details` 中带 `api_key_id`。完整 API Key 永不进入审计、日志或错误响应。
-读操作中仅终端 WebSocket 接入/断开与命令执行写审计；纯读取（主机/会话列表、审计查询、Agent 的 WS 之外的读取）不写审计，避免刷屏。
+**Agent API 审计的 actor**：Agent 发起的写操作（主机 CRUD/凭据/分组/known_hosts、终端会话生命周期、SFTP 写操作、命令、
+WS 接入/断开）复用各自已有的 `host.*` / `host_group.*` / `known_host.*` / `terminal.session.*` / `sftp.*` 动作名，但 actor
+不是管理员：`actor_user_id` 为 `null`、`actor_username` 为 `api_key:<Key 名称>`，并在 `details` 中带 `api_key_id`。
+完整 API Key 永不进入审计、日志或错误响应。读操作（主机/会话列表、审计查询、SFTP 列表/下载/zip/预览、监控读取）不写审计；
+写审计的仅终端 WebSocket 接入/断开与命令执行，避免刷屏。
 
 补充：
 
@@ -1826,7 +1903,7 @@ curl -s -b "$JAR" -X POST -H "X-CSRF-Token: $CSRF" "$BASE/api/v1/hosts/$HOST/tes
 > 如果第 10/12 步返回 `ok:false, code:"host_key_mismatch"`：说明服务器密钥变化，连接被拒绝；请先确认变更是否合法，
 > 再通过 `DELETE /api/v1/known-hosts/{id}` 移除旧记录并重新测试、重新确认。`trust` 不会覆盖已固定指纹。
 
-### Agent API 与 API Key 流程（BT6 Phase 1）
+### Agent API 与 API Key 流程（BT6）
 
 ```bash
 # 13) 在 Web 端创建一个只读审计 Key（完整 key 只在此时返回一次）
@@ -1871,14 +1948,36 @@ curl -s -b "$JAR" -H "X-CSRF-Token: $CSRF" -X POST "$BASE/api/v1/api-keys/2/revo
 
 # 19) 错误示例：权限不足（403，带 required_permissions）；Cookie 调 Agent API（403 cookie_not_allowed）
 curl -s -H "Authorization: Bearer $KEY" "$BASE/api/v1/agent/hosts"
+
+# 20) SFTP（需要 sftp 权限；不发送 Origin/Cookie，Bearer 在请求头）
+SFTP_KEY=$(curl -s -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -d '{"name":"sftp-agent","permissions":{"sftp":true}}' "$BASE/api/v1/api-keys" | jq -r .key)
+curl -s -H "Authorization: Bearer $SFTP_KEY" \
+  "$BASE/api/v1/agent/sftp/hosts/$HOST/list?path=/etc"
+curl -s -H "Authorization: Bearer $SFTP_KEY" -H 'Range: bytes=0-99' \
+  -o part.bin "$BASE/api/v1/agent/sftp/hosts/$HOST/download?path=/var/log/syslog"
+curl -s -X POST -H "Authorization: Bearer $SFTP_KEY" -H 'Content-Type: application/json' \
+  -d '{"paths":["/etc/hosts","/etc/ssh"]}' -o files.zip \
+  "$BASE/api/v1/agent/sftp/hosts/$HOST/download/zip"
+curl -s -X POST -H "Authorization: Bearer $SFTP_KEY" \
+  --data-binary @local.txt "$BASE/api/v1/agent/sftp/hosts/$HOST/upload?path=/tmp/local.txt"
+
+# 21) 监控读取（需要 metrics 权限；只读）
+METRICS_KEY=$(curl -s -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -d '{"name":"metrics-agent","permissions":{"metrics":true}}' "$BASE/api/v1/api-keys" | jq -r .key)
+curl -s -H "Authorization: Bearer $METRICS_KEY" "$BASE/api/v1/agent/monitoring/status"
+curl -s -H "Authorization: Bearer $METRICS_KEY" \
+  "$BASE/api/v1/agent/hosts/$HOST/monitoring/history?range=6h&bucket=auto"
+curl -s -H "Authorization: Bearer $METRICS_KEY" "$BASE/api/v1/agent/hosts/$HOST/monitoring/latest"
+curl -s -H "Authorization: Bearer $METRICS_KEY" "$BASE/api/v1/agent/hosts/$HOST/monitoring/processes"
 ```
 
 ## 8. 尚未实现的接口（规划中，勿依赖）
 
-- SFTP 文件接口、主机监控采集与查询（SSH 统一连接层 `hosts.DialHost`/`DialQuick` 已就绪，后续复用）；Agent API 的
-  `sftp`/`metrics` 权限与端点在 **Phase 2** 接入（当前只有权限位，没有对应端点）；
+- SFTP 文件接口与主机监控采集/查询已实现（Web API 5C/5D 与 Agent API 5E.9/5E.10）；SFTP 传输队列的 UI/前端部分、
+  监控采集的 UI 属于前端任务；
 - 终端快速连接（不保存主机的终端会话；A15 的终端形态）：当前创建终端会话只接受已保存主机的 `host_id`；
-- API Key 过期/轮换、Rate limit、按主机限定作用域（未批准，不在 Phase 1）；
+- API Key 过期/轮换、Rate limit、按主机限定作用域（未批准）；
 - 审计导出/保留清理、日志轮转；
 - 后台定时主机状态探测（当前仅按需 `POST /hosts/{id}/test`）；快速连接不接受的终端设置；
 - 版本信息、Prometheus 指标、CLI 等（需求中明确不做或属于后续阶段）。

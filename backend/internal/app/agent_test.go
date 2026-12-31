@@ -297,10 +297,18 @@ func TestAPIKeyPerPermissionAllowAndDeny(t *testing.T) {
 		{"sessions get", apikeys.PermSessions, "GET", "/api/v1/agent/terminal/sessions/nope", nil, http.StatusForbidden},
 		{"commands", apikeys.PermCommands, "POST", "/api/v1/agent/commands", map[string]any{"host_id": 99999, "command": "true"}, http.StatusForbidden},
 		{"audit", apikeys.PermAudit, "GET", "/api/v1/agent/audit-logs?limit=1", nil, http.StatusForbidden},
+		// SFTP and monitoring endpoints are part of the same matrix: a key
+		// without sftp/metrics is denied with required_permissions, and the
+		// owning key reaches the handler (which reports the missing host as
+		// 404 rather than a permission error).
+		{"sftp list", apikeys.PermSFTP, "GET", "/api/v1/agent/sftp/hosts/99999/list?path=.", nil, http.StatusForbidden},
+		{"sftp preview", apikeys.PermSFTP, "GET", "/api/v1/agent/sftp/hosts/99999/preview?path=x", nil, http.StatusForbidden},
+		{"metrics status", apikeys.PermMetrics, "GET", "/api/v1/agent/monitoring/status", nil, http.StatusForbidden},
+		{"metrics latest", apikeys.PermMetrics, "GET", "/api/v1/agent/hosts/99999/monitoring/latest", nil, http.StatusForbidden},
 	}
 
 	keys := map[string]string{}
-	for _, perm := range []string{apikeys.PermHosts, apikeys.PermSessions, apikeys.PermCommands, apikeys.PermAudit} {
+	for _, perm := range []string{apikeys.PermHosts, apikeys.PermSessions, apikeys.PermCommands, apikeys.PermAudit, apikeys.PermSFTP, apikeys.PermMetrics} {
 		keys[perm] = e.createAPIKey(sess, "only-"+perm, map[string]bool{perm: true}).Key
 	}
 

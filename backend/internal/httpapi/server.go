@@ -241,6 +241,31 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/agent/commands", s.agentAuth(apikeys.PermCommands, s.handleAgentCommand))
 	m.HandleFunc("GET /api/v1/agent/audit-logs", s.agentAuth(apikeys.PermAudit, s.handleAgentAuditLogs))
 
+	// Agent SFTP: the same paths, payloads and limits as the Web SFTP API
+	// (5C) under the agent namespace, requiring the sftp permission. Reads
+	// are not audited; writes are audited with the API key as actor.
+	m.HandleFunc("GET /api/v1/agent/sftp/hosts/{host}/list", s.agentAuth(apikeys.PermSFTP, s.handleAgentSFTPList))
+	m.HandleFunc("POST /api/v1/agent/sftp/hosts/{host}/mkdir", s.agentAuth(apikeys.PermSFTP, s.handleAgentSFTPMkdir))
+	m.HandleFunc("POST /api/v1/agent/sftp/hosts/{host}/rename", s.agentAuth(apikeys.PermSFTP, s.handleAgentSFTPRename))
+	m.HandleFunc("POST /api/v1/agent/sftp/hosts/{host}/copy", s.agentAuth(apikeys.PermSFTP, s.handleAgentSFTPCopy))
+	m.HandleFunc("POST /api/v1/agent/sftp/hosts/{host}/move", s.agentAuth(apikeys.PermSFTP, s.handleAgentSFTPMove))
+	m.HandleFunc("POST /api/v1/agent/sftp/hosts/{host}/delete", s.agentAuth(apikeys.PermSFTP, s.handleAgentSFTPDelete))
+	m.HandleFunc("POST /api/v1/agent/sftp/hosts/{host}/chmod", s.agentAuth(apikeys.PermSFTP, s.handleAgentSFTPChmod))
+	m.HandleFunc("POST /api/v1/agent/sftp/hosts/{host}/upload", s.agentAuth(apikeys.PermSFTP, s.handleAgentSFTPUpload))
+	m.HandleFunc("GET /api/v1/agent/sftp/hosts/{host}/download", s.agentAuth(apikeys.PermSFTP, s.handleAgentSFTPDownload))
+	m.HandleFunc("HEAD /api/v1/agent/sftp/hosts/{host}/download", s.agentAuth(apikeys.PermSFTP, s.handleAgentSFTPDownload))
+	m.HandleFunc("POST /api/v1/agent/sftp/hosts/{host}/download/zip", s.agentAuth(apikeys.PermSFTP, s.handleAgentSFTPDownloadZip))
+	m.HandleFunc("GET /api/v1/agent/sftp/hosts/{host}/preview", s.agentAuth(apikeys.PermSFTP, s.handleAgentSFTPPreview))
+	m.HandleFunc("GET /api/v1/agent/sftp/hosts/{host}/preview/content", s.agentAuth(apikeys.PermSFTP, s.handleAgentSFTPPreviewContent))
+	m.HandleFunc("HEAD /api/v1/agent/sftp/hosts/{host}/preview/content", s.agentAuth(apikeys.PermSFTP, s.handleAgentSFTPPreviewContent))
+
+	// Agent monitoring reads (5D): GET only, requiring the metrics
+	// permission. Reads are not audited.
+	m.HandleFunc("GET /api/v1/agent/monitoring/status", s.agentAuth(apikeys.PermMetrics, s.handleAgentMonitoringStatus))
+	m.HandleFunc("GET /api/v1/agent/hosts/{id}/monitoring/history", s.agentAuth(apikeys.PermMetrics, s.handleAgentMonitoringHistory))
+	m.HandleFunc("GET /api/v1/agent/hosts/{id}/monitoring/latest", s.agentAuth(apikeys.PermMetrics, s.handleAgentMonitoringLatest))
+	m.HandleFunc("GET /api/v1/agent/hosts/{id}/monitoring/processes", s.agentAuth(apikeys.PermMetrics, s.handleAgentMonitoringProcesses))
+
 	// API-only for now: the embedded SPA will replace this fallback in a
 	// later milestone.
 	m.HandleFunc("/", s.handleNotFound)

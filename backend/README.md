@@ -1,7 +1,7 @@
 # Dunlin 后端
 
 Dunlin 的 Go 后端：自托管、单管理员的 Web 终端服务端。本目录当前完成 **BT1（后端基础与认证）**、
-**BT2（主机、凭据与 SSH 连接）**、**BT3（终端会话保活与 WebSocket）**、**BT4（SFTP 文件管理）**、**BT5（监控采集与保留）** 与 **BT6 Phase 1（API Key 管理与 Agent API：主机/会话/终端交互/一次性命令/审计读取）**：
+**BT2（主机、凭据与 SSH 连接）**、**BT3（终端会话保活与 WebSocket）**、**BT4（SFTP 文件管理）**、**BT5（监控采集与保留）** 与 **BT6（API Key 管理与 Agent API：主机/会话/终端交互/一次性命令/SFTP/监控读取/审计读取）**：
 SQLite 持久化与迁移、环境变量配置、HTTP 安全基线、单管理员账号与安全、TOTP + 恢复码、登录限流/临时锁定、活跃会话管理、
 审计日志；主机/分组/排序/颜色/图标/备注、每主机默认终端设置、AES-256-GCM 加密且只写不读回的凭据、known_hosts 首次确认与变更拒绝、
 在线状态/延迟探测；支持密码、私钥（含口令）、跳板机/ProxyJump、SOCKS5/HTTP 出站的统一 SSH 连接服务层；
@@ -11,9 +11,9 @@ SQLite 持久化与迁移、环境变量配置、HTTP 安全基线、单管理�
 与文件写操作审计；通过 SSH 定时采集的主机监控（CPU/内存/Swap/磁盘容量与 I/O/网络/负载/uptime/温度/进程数/Top N 进程，
 SQLite 存储、默认保留 1 年、失败退避、读取 API）；以及每个 Key 独立 7 项权限的 API Key 管理（完整密钥只在创建时显示一次、
 库中仅存 SHA-256、可吊销）与 Agent API（`Authorization: Bearer` 鉴权，含主机 CRUD/凭据、会话管理、终端交互 WebSocket、
-一次性命令、审计读取）。
+一次性命令、SFTP、监控读取、审计读取）。
 
-> 当前阶段尚未包含：前端静态资源嵌入；Agent API 的 `sftp` / `metrics` 权限对应端点（Phase 2 接入）。
+> 当前阶段尚未包含：前端静态资源嵌入、Docker/GHCR 流水线。
 > 接口与 WebSocket 协议清单见 [API.md](./API.md)（终端协议在 5B 节，SFTP 接口在 5C 节，监控读取在 5D 节，Agent API 在 5E 节），未实现项见本文末尾。
 
 ## 目录结构
@@ -509,7 +509,7 @@ MFA challenge 5 分钟有效、最多 5 次尝试；恢复码 10 个；请求体
 - `internal/database` 新增监控迁移形态测试（可空列、`(host_id, ts)` 主键、无二级索引、级联删除与 known_hosts 保留）。
 - `internal/sshtest` 增加可选的 `ExecHandler`（默认关闭，不影响既有测试）；`go test -race` 覆盖
   `./internal/monitoring/`、`./internal/metricstore/` 与 `./internal/app/ -run TestMonitoring`。
-## API Key 与 Agent API（BT6 Phase 1）
+## API Key 与 Agent API（BT6）
 
 ### 数据模型（迁移 0005）
 
@@ -533,13 +533,24 @@ MFA challenge 5 分钟有效、最多 5 次尝试；恢复码 10 个；请求体
 | `sessions` | 终端会话列表/创建/查看/重命名/挂起/恢复/结束/清理 |
 | `terminal_io` | 终端交互：WebSocket 接入（输出/回放/快照、输入、resize、心跳） |
 | `commands` | 一次性命令执行（SSH exec） |
-| `sftp` | SFTP（**Phase 2 接入**，当前无端点） |
-| `metrics` | 监控历史读取（**Phase 2 接入**，当前无端点） |
+| `sftp` | SFTP：浏览、上传（流式）、下载（单文件 Range/多选 zip）、mkdir/rename/copy/move/delete/chmod、预览 |
+| `metrics` | 监控读取：历史、最新快照、Top 进程、采集状态（只读） |
 | `audit` | 读取审计日志 |
 
 **`sessions` 与 `terminal_io` 的边界**：会话管理只需 `sessions`；Agent 终端 WebSocket 接入会恢复/标记 attached 会话，
 因此同时要求 `sessions` + `terminal_io`（缺哪个，403 的 `required_permissions` 就列出哪个）。只有 `terminal_io` 的 Key 无法
 列出或接入会话（避免“看不到列表却能盲接 id”）。完整端点×权限矩阵见 API.md 5E.2。
+
+### Agent SFTP 与监控读取
+
+- **SFTP（`sftp` 权限）**：`/api/v1/agent/sftp/hosts/{host}/...` 与 Web 5C 完全同路径语义/请求体/限制/错误码，只把 Cookie 换成
+  Bearer、去掉 CSRF。复用同一 `sftp.Service`（`hosts.DialHost`、`DUNLIN_SFTP_MAX_CONCURRENT`、超时与大小限制一致）；
+  写操作（mkdir/rename/copy/move/delete/chmod/upload）写 `sftp.*` 审计且 actor 为 API Key；列表/下载（含 Range）/zip/预览不写审计。
+  预览清单里的 `content_url` 指向 Agent 命名空间（`/api/v1/agent/sftp/hosts/{host}/preview/content?...`），文本预览用 JSON
+  返回、图片/PDF 内容端点带 `sandbox` CSP（同 5C.7）；HTML/SVG 文本永不以可执行 MIME 返回。
+- **监控读取（`metrics` 权限）**：`GET /api/v1/agent/monitoring/status`、`GET /api/v1/agent/hosts/{id}/monitoring/{history,latest,processes}`；
+  参数、响应、结果码与 5D 相同（`range`/`from`/`to`/`bucket`/`max_points`、`at`；`404 not_found`/`sample_not_found`、
+  `400 validation_error`）。仅 GET、只读、不写审计、不触发采集。
 
 ### 鉴权与边界
 
@@ -664,8 +675,8 @@ SSH 会话与连接。输出每路默认上限 1 MiB（最大 4 MiB），超出�
   主机密码/私钥/口令/代理密码、pending token 或文件内容。
 - `actor_username` 在失败登录时记录尝试的用户名（截断到 128 字符）；`actor_user_id` 仅在用户存在时填写。
 - 审计写入是“尽力而为”：写入失败会记录结构化错误日志，但不会回滚已完成的认证动作（登录、改密等）。
-- 尚未实现：审计日志保留期/清理、导出/SIEM（E21 不在本期范围）、按时间范围查询（当前支持 `limit`、
-  `before`、`action`、`outcome`）。
+- 审计查询支持 `limit`、`before`、`action`、`outcome`、`since`/`until`（RFC 3339，since 含/until 不含）。
+  尚未实现：审计日志保留期/清理、导出/SIEM（E21 不在本期范围）。
 - `GET /api/v1/audit-logs` 的 `next_before`：当返回条数等于 `limit` 时给出最后一条的 id；
   客户端持续带 `before=<next_before>` 直到返回空数组。`next_before` 为 `null` 表示已是最后一页。
 
@@ -743,12 +754,18 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
   以及“日志与数据库不出现密码/secret/恢复码/令牌”的断言。
   API Key/Agent API 部分（`internal/app/agent_test.go`）通过真实 HTTP + 真实 WebSocket + 进程内 SSH（shell + exec 处理器）覆盖：
    管理 API 创建/列表/查看/更新/吊销、完整密钥只返回一次、列表与详情不含完整密钥、库中仅存 SHA-256、名称/权限/上限校验、
-   活动名称唯一与吊销后释放、`last_used_at` 写入与 60 秒节流、吊销后 401 与不可更新；4 个权限 Key 对每个端点组的允许/拒绝与
+   活动名称唯一与吊销后释放、`last_used_at` 写入与 60 秒节流、吊销后 401 与不可更新；每个权限 Key 对每个端点组的允许/拒绝与
    `required_permissions`；Cookie 调 Agent API、Cookie+Bearer、Bearer 调管理 API、无/错/重复 Authorization、带 Origin、
    未知路径；Agent 主机 CRUD/凭据只写不读回/分组/known_hosts/跳板机冲突与 `host_in_use`；Agent 会话全生命周期；Agent WS
    `sessions`+`terminal_io` 边界（缺一不可、403 体列出缺失权限）、hello/快照/输入/输出/resize/ping/挂起/重连回放/结束；
    一次性命令的成功、非零退出、未知命令、输出截断、超时（及时关闭会话）、校验、连接错误码（未信任/认证失败/缺少凭据）、
    审计不含命令文本/输出；Agent 审计查询过滤/分页/since-until/校验；并发 12 个请求、日志/审计不含密钥。
+   Agent SFTP/监控部分（`internal/app/agent_sftp_test.go`）覆盖 Agent SFTP 的 list/下载/Range（206/416）/HEAD/预览（文本/图片/HTML 安全）、
+   上传/overwrite/mkdir/rename/copy/move/chmod/delete、zip 流式打包与校验、主机密钥未确认（含 pending_token + host_key）与指纹变化
+   （含 expected、无 pending_token）、credential_missing/auth_failed、远端错误码映射、`sftp` 权限允许/拒绝（对其他权限 Key 403 并
+   列出 required_permissions）、Cookie/Origin/撤销 Key 拒绝、Web/Agent 命名空间互斥、写审计 actor 为 API Key 且不含内容/密钥、
+   读取不写审计；Agent 监控的 status/history/latest/processes、与 Web 读取结果一致、参数校验、样例缺失 404、
+   `metrics` 权限允许/拒绝、Cookie/Origin/Bearer 边界、只读不写审计、并发读取。
   终端部分（`internal/app/terminal_test.go`）通过真实 HTTP + 真实 WebSocket + 进程内 SSH echo shell 覆盖：
    创建会话与参数校验、WebSocket 接入（`hello` + 快照 + 实时输出 + 输入回显 + resize + 应用层 ping/pong + 远程标题）、
    异常断开自动挂起、挂起期间输出保留、重连同 `session id` 接回并验证回放/快照恢复、手动挂起/恢复、
@@ -849,18 +866,20 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
 | Agent API 鉴权 | 只认 `Authorization: Bearer`，与 Cookie 管理 API 互斥；拒绝带 `Origin` 的请求，不用 CSRF | 避免两种身份面混淆；API Key 不被浏览器自动附带，CSRF 不适用；拒绝 Origin 作纵深防御 |
 | Agent 权限边界 | 每 Key 7 项布尔权限；会话管理=`sessions`；WS 接入=`sessions`+`terminal_io`；每个端点服务端校验并返回 `required_permissions` | 权限最小化；接入会恢复/标记会话，属于会话管理；避免只有 I/O 的 Key 盲接会话 |
 | Agent 终端交互 | 复用浏览器 WS 协议与回放/快照/心跳/背压/单接入语义 | 不重复实现协议，天然不丢不重；脚本用支持自定义头的 WS 库即可 |
+| Agent SFTP | 复用 `sftp.Service` 与 Web 处理器核心逻辑（抽取 `serveSFTP*` 共享函数），只替换身份与命名空间；预览 `content_url` 改写为 Agent 命名空间 | 避免两份难维护的 SFTP 实现；限制/错误码/审计语义天然一致；Agent 无 Cookie 所以内容 URL 必须在 Agent 命名空间 |
+| Agent 监控 | 复用 `monitoring.Manager` 的只读接口与 Web 处理器核心（`serveMonitoring*`）；仅 GET、不写审计 | 与 5D 口径/结果码一致；读取不刷审计；采集/保留不通过 Agent API 暴露 |
 | 一次性命令 | SSH `exec`（无 PTY）+ `hosts.DialHost`；非零退出/超时是 200 结果；每路输出上限；不记命令文本 | 复用统一连接层与结果码；避免把命令/输出里的秘密写进审计；CI/Agent 场景可预测 |
 | API Key 吊销 | `revoked_at` 保留行（可查历史、审计可解析），立即失效、不可更新；活动名称唯一、吊销释放名称 | 满足“含增删日志”的可追溯性，同时让 Key 无法复活 |
 
 
-## 尚未实现 / 已知限制（截至 BT6 Phase 1）
+## 尚未实现 / 已知限制（截至 BT6）
 
 - 前端嵌入与静态资源服务：`/` 目前返回 JSON `404 not_found`；`CSP` 已为新前端预留，但 `style-src` 可能需要复核。
 - 监控：只面向提供 Linux `/proc` 的主机（非 Linux → `unsupported_host`，无数据）；磁盘容量/磁盘 I/O/网络速率/温度是
   聚合后的单一标量（不按挂载点、块设备、网卡、传感器分行存储）；温度只识别常见 hwmon 名称（coretemp/k10temp/zenpower/
   cpu_thermal/soc_thermal/cpu-thermal/acpitz 与 nvme/drivetemp）；采样窗口最小 1s，因此每台主机的每次采集至少占用
-  `采集时间 + 窗口`；CPU/进程 CPU 的差值是单次窗口值，可能比跨周期差值更抖。监控读取接口仅有 Cookie 会话鉴权
-  （Agent API 的 `metrics` 权限端点将在 Phase 2 接入）；监控数据不参与审计，读取也不写审计；无按主机开关监控
+  `采集时间 + 窗口`；CPU/进程 CPU 的差值是单次窗口值，可能比跨周期差值更抖。监控读取同时提供 Web（Cookie）与 Agent（Bearer `metrics` 权限）
+  两种鉴权；监控数据不参与审计，读取也不写审计；无按主机开关监控
   （关闭采集是全局 `DUNLIN_MONITORING_ENABLED`）；无数据导出、无阈值告警、无 Prometheus 指标（不属于本期范围）。
   已存样本不做 `VACUUM`，清理后 SQLite 文件不会自动缩小（页会复用）。
 - Agent API 已知限制：一次性命令不分配 PTY、不支持交互式输入与流式输出、不支持后台命令；命令文本原样发给远端，
@@ -894,7 +913,7 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建
 - known_hosts 只保存一个密钥/地址（以主机当前协商到的算法为准）；没有“按算法多密钥”或 hashed known_hosts；
   更换地址不会迁移旧固定记录，需要手动清理。
 - 修改代理地址/端口/用户名不会自动清除旧代理密码；关闭代理会清除。
-- 审计日志保留期与清理、审计导出、按时间范围查询；日志轮转。
+- 审计日志保留期与清理、审计导出；日志轮转。
 - 密钥轮换；管理员密码/恢复码丢失后的 CLI 重置（当前需恢复数据库或使用 `DUNLIN_UNLOCK_ON_START` 解除锁定；
   恢复码全部丢失且 TOTP 仍启用时无法重新绑定 TOTP）；主机凭据全部丢失时只能通过重新录入恢复。
 - 代理头只支持 `X-Forwarded-For` / `X-Forwarded-Proto`；不读取 `X-Forwarded-Host`、`X-Real-IP`。

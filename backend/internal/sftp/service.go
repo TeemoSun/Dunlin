@@ -237,10 +237,16 @@ func (s *Service) TransferTimeout() time.Duration { return s.limits.TransferTime
 // recordAudit writes one best-effort audit entry. Details must never include
 // file contents or credentials.
 func (s *Service) recordAudit(ctx context.Context, actor Actor, action, targetID string, details map[string]any) {
-	actorID := actor.UserID
+	actorIDPtr, actorUsername := actor.auditIdentity()
+	if actor.APIKeyID != 0 {
+		if details == nil {
+			details = map[string]any{}
+		}
+		details["api_key_id"] = actor.APIKeyID
+	}
 	ev := audit.Event{
-		ActorUserID:   &actorID,
-		ActorUsername: actor.Username,
+		ActorUserID:   actorIDPtr,
+		ActorUsername: actorUsername,
 		Action:        action,
 		Outcome:       audit.OutcomeSuccess,
 		IP:            actor.IP,

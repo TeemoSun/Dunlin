@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/teemosun/dunlin/backend/internal/apikeys"
 	"github.com/teemosun/dunlin/backend/internal/auth"
 	"github.com/teemosun/dunlin/backend/internal/monitoring"
 )
@@ -15,6 +16,14 @@ import (
 
 // handleMonitoringStatus lists the collection status of every saved host.
 func (s *Server) handleMonitoringStatus(w http.ResponseWriter, r *http.Request, _ *auth.Principal) {
+	s.serveMonitoringStatus(w, r)
+}
+
+func (s *Server) handleAgentMonitoringStatus(w http.ResponseWriter, r *http.Request, _ *apikeys.Principal) {
+	s.serveMonitoringStatus(w, r)
+}
+
+func (s *Server) serveMonitoringStatus(w http.ResponseWriter, r *http.Request) {
 	if s.monitoring == nil {
 		writeError(w, http.StatusServiceUnavailable, "monitoring_unavailable", "Monitoring is not available.")
 		return
@@ -31,6 +40,14 @@ func (s *Server) handleMonitoringStatus(w http.ResponseWriter, r *http.Request, 
 //
 // Query parameters: range (or from/to), bucket ("auto" or seconds), max_points.
 func (s *Server) handleMonitoringHistory(w http.ResponseWriter, r *http.Request, _ *auth.Principal) {
+	s.serveMonitoringHistory(w, r)
+}
+
+func (s *Server) handleAgentMonitoringHistory(w http.ResponseWriter, r *http.Request, _ *apikeys.Principal) {
+	s.serveMonitoringHistory(w, r)
+}
+
+func (s *Server) serveMonitoringHistory(w http.ResponseWriter, r *http.Request) {
 	if s.monitoring == nil {
 		writeError(w, http.StatusServiceUnavailable, "monitoring_unavailable", "Monitoring is not available.")
 		return
@@ -62,6 +79,14 @@ func (s *Server) handleMonitoringHistory(w http.ResponseWriter, r *http.Request,
 // handleMonitoringLatest returns the current readings and collection state of
 // one host.
 func (s *Server) handleMonitoringLatest(w http.ResponseWriter, r *http.Request, _ *auth.Principal) {
+	s.serveMonitoringLatest(w, r)
+}
+
+func (s *Server) handleAgentMonitoringLatest(w http.ResponseWriter, r *http.Request, _ *apikeys.Principal) {
+	s.serveMonitoringLatest(w, r)
+}
+
+func (s *Server) serveMonitoringLatest(w http.ResponseWriter, r *http.Request) {
 	if s.monitoring == nil {
 		writeError(w, http.StatusServiceUnavailable, "monitoring_unavailable", "Monitoring is not available.")
 		return
@@ -77,6 +102,14 @@ func (s *Server) handleMonitoringLatest(w http.ResponseWriter, r *http.Request, 
 // handleMonitoringProcesses returns the Top-N process snapshot of the latest
 // sample (default) or of a specific sample time (?at=RFC3339).
 func (s *Server) handleMonitoringProcesses(w http.ResponseWriter, r *http.Request, _ *auth.Principal) {
+	s.serveMonitoringProcesses(w, r)
+}
+
+func (s *Server) handleAgentMonitoringProcesses(w http.ResponseWriter, r *http.Request, _ *apikeys.Principal) {
+	s.serveMonitoringProcesses(w, r)
+}
+
+func (s *Server) serveMonitoringProcesses(w http.ResponseWriter, r *http.Request) {
 	if s.monitoring == nil {
 		writeError(w, http.StatusServiceUnavailable, "monitoring_unavailable", "Monitoring is not available.")
 		return
