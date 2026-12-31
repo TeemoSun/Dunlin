@@ -1,0 +1,332 @@
+// Package sshtest provides small in-process SSH servers, proxy servers and key
+// helpers for tests. It is not used by production code.
+package sshtest
+
+import (
+	"bytes"
+	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+// ServerOptions configures an in-process SSH server.
+type ServerOptions struct {
+	// Username restricts password/public-key authentication to this user when
+	// non-empty.
+	Username string
+	// Password enables password authentication when non-empty.
+	Password string
+	// PublicKeys enables public-key authentication for these keys.
+	PublicKeys []ssh.PublicKey
+	// HostSigner is the server host key. An ed25519 key is generated when nil.
+	HostSigner ssh.Signer
+	// ServerVersion is the SSH identification string; defaults to
+	// "SSH-2.0-DunlinTest".
+	ServerVersion string
+}
+
+// Server is an in-process SSH server that authenticates clients, accepts
+// "session" channels and forwards "direct-tcpip" channels (used for jump-host
+// tests). Subsystem requests for "sftp" are accepted so tests can verify that
+// connections obtained through the unified path are usable for SFTP.
+type Server struct {
+	ln      net.Listener
+	config  *ssh.ServerConfig
+	hostKey ssh.PublicKey
+	version []byte
+	mu      sync.Mutex
+	conns   map[net.Conn]struct{}
+	closed  bool
+	direct  atomic.Int64
+	wg      sync.WaitGroup
+}
+
+// NewServer starts an SSH server on 127.0.0.1 with an ephemeral port.
+func NewServer(opts ServerOptions) (*Server, error) {
+	signer := opts.HostSigner
+	if signer == nil {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, fmt.Errorf("sshtest: generate host key: %w", err)
+		}
+		signer, err = ssh.NewSignerFromKey(priv)
+		if err != nil {
+			return nil, fmt.Errorf("sshtest: host signer: %w", err)
+		}
+	}
+	version := opts.ServerVersion
+	if version == "" {
+		version = "SSH-2.0-DunlinTest"
+	}
+	cfg := &ssh.ServerConfig{ServerVersion: version}
+	if opts.Password != "" {
+		cfg.PasswordCallback = func(c ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+			if opts.Username != "" && c.User() != opts.Username {
+				return nil, errors.New("unexpected username")
+			}
+			if subtle.ConstantTimeCompare(password, []byte(opts.Password)) == 1 {
+				return nil, nil
+			}
+			return nil, errors.New("password rejected")
+		}
+	}
+	if len(opts.PublicKeys) > 0 {
+		cfg.PublicKeyCallback = func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if opts.Username != "" && c.User() != opts.Username {
+				return nil, errors.New("unexpected username")
+			}
+			for _, allowed := range opts.PublicKeys {
+				if bytes.Equal(allowed.Marshal(), key.Marshal()) {
+					return nil, nil
+				}
+			}
+			return nil, errors.New("public key rejected")
+		}
+	}
+	cfg.AddHostKey(signer)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("sshtest: listen: %w", err)
+	}
+	s := &Server{
+		ln:      ln,
+		config:  cfg,
+		hostKey: signer.PublicKey(),
+		version: []byte(version),
+		conns:   make(map[net.Conn]struct{}),
+	}
+	go s.acceptLoop()
+	return s, nil
+}
+
+func (s *Server) acceptLoop() {
+	for {
+		conn, err := s.ln.Accept()
+		if err != nil {
+			return
+		}
+		if !s.track(conn) {
+			_ = conn.Close()
+			return
+		}
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			defer s.untrack(conn)
+			s.handleConn(conn)
+		}()
+	}
+}
+
+func (s *Server) track(conn net.Conn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.conns[conn] = struct{}{}
+	return true
+}
+
+func (s *Server) untrack(conn net.Conn) {
+	s.mu.Lock()
+	delete(s.conns, conn)
+	s.mu.Unlock()
+}
+
+// Close stops the listener and closes all tracked connections.
+func (s *Server) Close() error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.closed = true
+	err := s.ln.Close()
+	conns := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		conns = append(conns, c)
+	}
+	s.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	return err
+}
+
+// Addr is the server's 127.0.0.1:port listen address.
+func (s *Server) Addr() string { return s.ln.Addr().String() }
+
+// Host is the server's 127.0.0.1 host part.
+func (s *Server) Host() string {
+	host, _, _ := net.SplitHostPort(s.Addr())
+	return host
+}
+
+// Port is the server's port.
+func (s *Server) Port() int {
+	_, portText, _ := net.SplitHostPort(s.Addr())
+	port, _ := strconv.Atoi(portText)
+	return port
+}
+
+// HostKey returns the server's public host key.
+func (s *Server) HostKey() ssh.PublicKey { return s.hostKey }
+
+// Fingerprint returns the OpenSSH SHA256 fingerprint of the server host key.
+func (s *Server) Fingerprint() string { return ssh.FingerprintSHA256(s.hostKey) }
+
+// DirectTCPIPCount returns how many direct-tcpip channels the server accepted.
+func (s *Server) DirectTCPIPCount() int64 { return s.direct.Load() }
+
+func (s *Server) handleConn(conn net.Conn) {
+	sshConn, chans, reqs, err := ssh.NewServerConn(conn, s.config)
+	if err != nil {
+		return
+	}
+	defer sshConn.Close()
+	go ssh.DiscardRequests(reqs)
+	for newChannel := range chans {
+		switch newChannel.ChannelType() {
+		case "session":
+			ch, chReqs, err := newChannel.Accept()
+			if err != nil {
+				continue
+			}
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				s.handleSession(ch, chReqs)
+			}()
+		case "direct-tcpip":
+			s.direct.Add(1)
+			var payload directTCPIPPayload
+			if err := ssh.Unmarshal(newChannel.ExtraData(), &payload); err != nil {
+				_ = newChannel.Reject(ssh.Prohibited, "bad direct-tcpip payload")
+				continue
+			}
+			ch, chReqs, err := newChannel.Accept()
+			if err != nil {
+				continue
+			}
+			go ssh.DiscardRequests(chReqs)
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				s.handleDirectTCPIP(ch, payload)
+			}()
+		default:
+			_ = newChannel.Reject(ssh.UnknownChannelType, "unsupported channel type")
+		}
+	}
+}
+
+type directTCPIPPayload struct {
+	DestAddr   string
+	DestPort   uint32
+	OriginAddr string
+	OriginPort uint32
+}
+
+func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
+	defer ch.Close()
+	go io.Copy(io.Discard, ch)
+	for req := range reqs {
+		switch req.Type {
+		case "subsystem":
+			var payload struct{ Name string }
+			ok := ssh.Unmarshal(req.Payload, &payload) == nil && payload.Name == "sftp"
+			_ = req.Reply(ok, nil)
+		case "env", "pty-req", "window-change", "shell":
+			_ = req.Reply(true, nil)
+		default:
+			_ = req.Reply(false, nil)
+		}
+	}
+}
+
+func (s *Server) handleDirectTCPIP(ch ssh.Channel, payload directTCPIPPayload) {
+	defer ch.Close()
+	dest := net.JoinHostPort(payload.DestAddr, strconv.Itoa(int(payload.DestPort)))
+	target, err := net.DialTimeout("tcp", dest, 3*time.Second)
+	if err != nil {
+		return
+	}
+	if !s.track(target) {
+		_ = target.Close()
+		return
+	}
+	defer s.untrack(target)
+	defer target.Close()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(target, ch)
+		if tcp, ok := target.(*net.TCPConn); ok {
+			_ = tcp.CloseWrite()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(ch, target)
+		_ = ch.CloseWrite()
+	}()
+	wg.Wait()
+}
+
+// ClientKey is a generated client key for tests.
+type ClientKey struct {
+	Signer ssh.Signer
+	public ssh.PublicKey
+	priv   crypto.PrivateKey
+}
+
+// NewClientKey generates an ed25519 client key.
+func NewClientKey() (*ClientKey, error) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("sshtest: generate client key: %w", err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		return nil, fmt.Errorf("sshtest: client signer: %w", err)
+	}
+	return &ClientKey{Signer: signer, public: signer.PublicKey(), priv: priv}, nil
+}
+
+// PublicKey returns the client's public key.
+func (k *ClientKey) PublicKey() ssh.PublicKey { return k.public }
+
+// PrivateKeyPEM returns the unencrypted OpenSSH private key encoding.
+func (k *ClientKey) PrivateKeyPEM() ([]byte, error) {
+	block, err := ssh.MarshalPrivateKey(k.priv, "")
+	if err != nil {
+		return nil, err
+	}
+	return pem.EncodeToMemory(block), nil
+}
+
+// EncryptedPrivateKeyPEM returns the passphrase-protected OpenSSH private key
+// encoding.
+func (k *ClientKey) EncryptedPrivateKeyPEM(passphrase string) ([]byte, error) {
+	block, err := ssh.MarshalPrivateKeyWithPassphrase(k.priv, "", []byte(passphrase))
+	if err != nil {
+		return nil, err
+	}
+	return pem.EncodeToMemory(block), nil
+}

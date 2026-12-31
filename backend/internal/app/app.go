@@ -1,0 +1,195 @@
+// Package app wires Dunlin's components together: configuration, SQLite with
+// migrations, the auth and audit services and the HTTP handler.
+package app
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/teemosun/dunlin/backend/internal/audit"
+	"github.com/teemosun/dunlin/backend/internal/auth"
+	"github.com/teemosun/dunlin/backend/internal/config"
+	"github.com/teemosun/dunlin/backend/internal/database"
+	"github.com/teemosun/dunlin/backend/internal/hostkey"
+	"github.com/teemosun/dunlin/backend/internal/hosts"
+	"github.com/teemosun/dunlin/backend/internal/hoststore"
+	"github.com/teemosun/dunlin/backend/internal/httpapi"
+	"github.com/teemosun/dunlin/backend/internal/secretbox"
+	"github.com/teemosun/dunlin/backend/internal/sshconn"
+	"github.com/teemosun/dunlin/backend/internal/store"
+)
+
+// Options configures the application.
+type Options struct {
+	Config config.Config
+	Logger *slog.Logger
+	// Now is injectable for tests; time.Now when nil.
+	Now func() time.Time
+}
+
+// App holds the runtime dependencies of the process.
+type App struct {
+	handler http.Handler
+	db      *sql.DB
+	log     *slog.Logger
+}
+
+// New opens the database, applies migrations and builds the HTTP handler.
+func New(ctx context.Context, opts Options) (*App, error) {
+	cfg := opts.Config
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	clock := opts.Now
+	if clock == nil {
+		clock = time.Now
+	}
+	if len(cfg.EncryptionKey) != secretbox.KeySize {
+		return nil, errors.New("app: encryption key must be 32 bytes")
+	}
+	if cfg.DataDir == "" {
+		return nil, errors.New("app: data directory is required")
+	}
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return nil, fmt.Errorf("app: create data directory: %w", err)
+	}
+
+	db, err := database.Open(ctx, cfg.DBPath)
+	if err != nil {
+		return nil, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			db.Close()
+		}
+	}()
+
+	now := clock()
+	if err := database.Migrate(ctx, db, now); err != nil {
+		return nil, err
+	}
+
+	box, err := secretbox.New(cfg.EncryptionKey)
+	if err != nil {
+		return nil, fmt.Errorf("app: create secret box: %w", err)
+	}
+
+	st := store.New(db)
+	if cfg.UnlockOnStart {
+		cleared, err := st.ClearLoginLocks(ctx)
+		if err != nil {
+			return nil, err
+		}
+		logger.Info("cleared login locks on start", "accounts", cleared)
+	}
+	if n, err := st.PurgeExpiredSessions(ctx, now); err != nil {
+		logger.Warn("purge expired sessions failed", "error", err)
+	} else if n > 0 {
+		logger.Info("purged expired sessions", "count", n)
+	}
+	if n, err := st.PurgeMFAChallenges(ctx, now); err != nil {
+		logger.Warn("purge expired mfa challenges failed", "error", err)
+	} else if n > 0 {
+		logger.Info("purged expired mfa challenges", "count", n)
+	}
+
+	auditSvc := audit.New(db, clock)
+	authSvc, err := auth.New(auth.Options{
+		Store:              st,
+		Audit:              auditSvc,
+		Box:                box,
+		Logger:             logger,
+		Now:                clock,
+		Argon2:             cfg.Argon2,
+		SessionTTL:         cfg.SessionTTL,
+		SetupToken:         cfg.SetupToken,
+		LoginMaxAttempts:   cfg.LoginMaxAttempts,
+		LoginLockDuration:  cfg.LoginLockDuration,
+		LoginIPMaxFailures: cfg.LoginIPMaxFailures,
+		LoginIPWindow:      cfg.LoginIPWindow,
+		LoginIPBlock:       cfg.LoginIPBlockDuration,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Hosts, encrypted credentials, known_hosts and the unified SSH path.
+	hostStore := hoststore.New(db)
+	hostKeySigner, err := hostkey.NewTokenSigner(cfg.EncryptionKey, cfg.HostKeyPendingTTL)
+	if err != nil {
+		return nil, fmt.Errorf("app: create host key signer: %w", err)
+	}
+	dialer, err := sshconn.New(sshconn.Options{
+		Lookup: func(ctx context.Context, hostKey string) (*hostkey.Info, error) {
+			kh, err := hostStore.GetKnownHostByHostKey(ctx, hostKey)
+			if errors.Is(err, hoststore.ErrNotFound) {
+				return nil, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			return &hostkey.Info{
+				HostKey:     kh.HostKey,
+				Algorithm:   kh.Algorithm,
+				PublicKey:   kh.PublicKey,
+				Fingerprint: kh.FingerprintSHA256,
+			}, nil
+		},
+		Timeout: cfg.SSHConnectTimeout,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: create ssh dialer: %w", err)
+	}
+	hostSvc, err := hosts.New(hosts.Options{
+		Store:  hostStore,
+		Audit:  auditSvc,
+		Box:    box,
+		Dialer: dialer,
+		Signer: hostKeySigner,
+		Logger: logger,
+		Now:    clock,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: create host service: %w", err)
+	}
+
+	srv, err := httpapi.New(httpapi.Options{
+		Auth:           authSvc,
+		Audit:          auditSvc,
+		Hosts:          hostSvc,
+		Logger:         logger,
+		PublicURL:      cfg.PublicURL,
+		TrustedProxies: cfg.TrustedProxies,
+		CookieSecure:   cfg.CookieSecure,
+		Health:         db.PingContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	ok = true
+	return &App{handler: srv.Handler(), db: db, log: logger}, nil
+}
+
+// Handler returns the HTTP handler.
+func (a *App) Handler() http.Handler {
+	return a.handler
+}
+
+// Close releases the database. It is safe to call more than once.
+func (a *App) Close() error {
+	if a == nil || a.db == nil {
+		return nil
+	}
+	err := a.db.Close()
+	a.db = nil
+	return err
+}

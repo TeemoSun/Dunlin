@@ -1,0 +1,264 @@
+package config
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/hex"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+)
+
+func lookup(m map[string]string) func(string) (string, bool) {
+	return func(key string) (string, bool) {
+		v, ok := m[key]
+		return v, ok
+	}
+}
+
+func testKey() string {
+	return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))
+}
+
+func requireKeyEnv(extra map[string]string) map[string]string {
+	env := map[string]string{"DUNLIN_ENCRYPTION_KEY": testKey()}
+	for k, v := range extra {
+		env[k] = v
+	}
+	return env
+}
+
+func TestLoadDefaults(t *testing.T) {
+	cfg, err := LoadFrom(lookup(requireKeyEnv(nil)))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.ListenAddr != "127.0.0.1:8080" {
+		t.Errorf("ListenAddr = %q", cfg.ListenAddr)
+	}
+	if cfg.DataDir != "./data" || cfg.DBPath != "data/dunlin.db" {
+		t.Errorf("DataDir/DBPath = %q / %q", cfg.DataDir, cfg.DBPath)
+	}
+	if cfg.LogLevel != slog.LevelInfo {
+		t.Errorf("LogLevel = %v", cfg.LogLevel)
+	}
+	if cfg.PublicURL != "" || len(cfg.TrustedProxies) != 0 {
+		t.Errorf("PublicURL/TrustedProxies = %q / %v", cfg.PublicURL, cfg.TrustedProxies)
+	}
+	if cfg.CookieSecure != "auto" {
+		t.Errorf("CookieSecure = %q", cfg.CookieSecure)
+	}
+	if cfg.SessionTTL != 168*time.Hour {
+		t.Errorf("SessionTTL = %v", cfg.SessionTTL)
+	}
+	if cfg.SessionTTL != time.Hour*24*7 {
+		t.Errorf("SessionTTL = %v", cfg.SessionTTL)
+	}
+	if cfg.SetupToken != "" || cfg.UnlockOnStart {
+		t.Errorf("SetupToken/UnlockOnStart = %q / %v", cfg.SetupToken, cfg.UnlockOnStart)
+	}
+	if cfg.ShutdownTimeout != 10*time.Second {
+		t.Errorf("ShutdownTimeout = %v", cfg.ShutdownTimeout)
+	}
+	if cfg.LoginMaxAttempts != 5 || cfg.LoginLockDuration != 15*time.Minute {
+		t.Errorf("login lock defaults = %d / %v", cfg.LoginMaxAttempts, cfg.LoginLockDuration)
+	}
+	if cfg.LoginIPMaxFailures != 20 || cfg.LoginIPWindow != 15*time.Minute || cfg.LoginIPBlockDuration != 15*time.Minute {
+		t.Errorf("login IP defaults = %d / %v / %v", cfg.LoginIPMaxFailures, cfg.LoginIPWindow, cfg.LoginIPBlockDuration)
+	}
+	if cfg.SSHConnectTimeout != 10*time.Second || cfg.HostKeyPendingTTL != 10*time.Minute {
+		t.Errorf("SSH defaults = %v / %v", cfg.SSHConnectTimeout, cfg.HostKeyPendingTTL)
+	}
+	wantArgon := Argon2Params{MemoryKiB: 65536, Iterations: 3, Parallelism: 2, SaltLength: 16, KeyLength: 32}
+	if cfg.Argon2 != wantArgon {
+		t.Errorf("Argon2 = %+v, want %+v", cfg.Argon2, wantArgon)
+	}
+	if len(cfg.EncryptionKey) != 32 || cfg.EncryptionKey[0] != 0x5a {
+		t.Errorf("EncryptionKey not decoded: %v", cfg.EncryptionKey)
+	}
+}
+
+func TestLoadOverrides(t *testing.T) {
+	rawKey := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x11}, 32))
+	env := map[string]string{
+		"DUNLIN_ENCRYPTION_KEY":          rawKey,
+		"DUNLIN_LISTEN_ADDR":             "0.0.0.0:9000",
+		"DUNLIN_DATA_DIR":                "/var/lib/dunlin",
+		"DUNLIN_DB_PATH":                 "/var/lib/dunlin/custom.db",
+		"DUNLIN_LOG_LEVEL":               "DEBUG",
+		"DUNLIN_PUBLIC_URL":              "https://Dunlin.Example.com/",
+		"DUNLIN_TRUSTED_PROXIES":         "127.0.0.1, 10.0.0.0/8,::1",
+		"DUNLIN_COOKIE_SECURE":           "true",
+		"DUNLIN_SESSION_TTL":             "24h",
+		"DUNLIN_SETUP_TOKEN":             "setup-token-1234567890",
+		"DUNLIN_UNLOCK_ON_START":         "true",
+		"DUNLIN_SHUTDOWN_TIMEOUT":        "3s",
+		"DUNLIN_LOGIN_MAX_ATTEMPTS":      "7",
+		"DUNLIN_LOGIN_LOCK_DURATION":     "2m",
+		"DUNLIN_LOGIN_IP_MAX_FAILURES":   "9",
+		"DUNLIN_LOGIN_IP_WINDOW":         "1m",
+		"DUNLIN_LOGIN_IP_BLOCK_DURATION": "4m",
+		"DUNLIN_ARGON2_MEMORY_KIB":       "2048",
+		"DUNLIN_ARGON2_ITERATIONS":       "2",
+		"DUNLIN_ARGON2_PARALLELISM":      "1",
+		"DUNLIN_SSH_CONNECT_TIMEOUT":     "4s",
+		"DUNLIN_HOST_KEY_PENDING_TTL":    "3m",
+	}
+	cfg, err := LoadFrom(lookup(env))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	checks := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{"ListenAddr", cfg.ListenAddr, "0.0.0.0:9000"},
+		{"DataDir", cfg.DataDir, "/var/lib/dunlin"},
+		{"DBPath", cfg.DBPath, "/var/lib/dunlin/custom.db"},
+		{"LogLevel", cfg.LogLevel, slog.LevelDebug},
+		{"PublicURL", cfg.PublicURL, "https://dunlin.example.com"},
+		{"CookieSecure", cfg.CookieSecure, "true"},
+		{"SessionTTL", cfg.SessionTTL, 24 * time.Hour},
+		{"SetupToken", cfg.SetupToken, "setup-token-1234567890"},
+		{"UnlockOnStart", cfg.UnlockOnStart, true},
+		{"ShutdownTimeout", cfg.ShutdownTimeout, 3 * time.Second},
+		{"LoginMaxAttempts", cfg.LoginMaxAttempts, 7},
+		{"LoginLockDuration", cfg.LoginLockDuration, 2 * time.Minute},
+		{"LoginIPMaxFailures", cfg.LoginIPMaxFailures, 9},
+		{"LoginIPWindow", cfg.LoginIPWindow, time.Minute},
+		{"LoginIPBlockDuration", cfg.LoginIPBlockDuration, 4 * time.Minute},
+		{"Argon2.MemoryKiB", cfg.Argon2.MemoryKiB, uint32(2048)},
+		{"Argon2.Iterations", cfg.Argon2.Iterations, uint32(2)},
+		{"Argon2.Parallelism", cfg.Argon2.Parallelism, uint8(1)},
+		{"SSHConnectTimeout", cfg.SSHConnectTimeout, 4 * time.Second},
+		{"HostKeyPendingTTL", cfg.HostKeyPendingTTL, 3 * time.Minute},
+	}
+	for _, c := range checks {
+		if c.got != c.want {
+			t.Errorf("%s = %v, want %v", c.name, c.got, c.want)
+		}
+	}
+	if len(cfg.TrustedProxies) != 3 {
+		t.Fatalf("TrustedProxies = %v", cfg.TrustedProxies)
+	}
+	if cfg.TrustedProxies[1].String() != "10.0.0.0/8" || cfg.TrustedProxies[2].String() != "::1/128" {
+		t.Errorf("TrustedProxies = %v", cfg.TrustedProxies)
+	}
+}
+
+func TestLoadDBPathDefaultsFromDataDir(t *testing.T) {
+	cfg, err := LoadFrom(lookup(requireKeyEnv(map[string]string{"DUNLIN_DATA_DIR": "/srv/dunlin"})))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.DBPath != "/srv/dunlin/dunlin.db" {
+		t.Errorf("DBPath = %q", cfg.DBPath)
+	}
+}
+
+func TestLoadEncryptionKeyFormats(t *testing.T) {
+	raw := bytes.Repeat([]byte{0xab}, 32)
+	for name, value := range map[string]string{
+		"std base64":     base64.StdEncoding.EncodeToString(raw),
+		"raw std base64": base64.RawStdEncoding.EncodeToString(raw),
+		"url base64":     base64.URLEncoding.EncodeToString(raw),
+		"raw url base64": base64.RawURLEncoding.EncodeToString(raw),
+		"hex":            hex.EncodeToString(raw),
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := LoadFrom(lookup(map[string]string{"DUNLIN_ENCRYPTION_KEY": value}))
+			if err != nil {
+				t.Fatalf("LoadFrom: %v", err)
+			}
+			if !bytes.Equal(cfg.EncryptionKey, raw) {
+				t.Errorf("key mismatch")
+			}
+		})
+	}
+}
+
+func TestLoadRequiresEncryptionKey(t *testing.T) {
+	_, err := LoadFrom(lookup(map[string]string{}))
+	if err == nil || !strings.Contains(err.Error(), "DUNLIN_ENCRYPTION_KEY") {
+		t.Fatalf("err = %v, want DUNLIN_ENCRYPTION_KEY error", err)
+	}
+}
+
+func TestEmptyValuesAreTreatedAsUnset(t *testing.T) {
+	cfg, err := LoadFrom(lookup(map[string]string{
+		"DUNLIN_ENCRYPTION_KEY": testKey(),
+		"DUNLIN_LISTEN_ADDR":    "",
+		"DUNLIN_SESSION_TTL":    "",
+		"DUNLIN_SETUP_TOKEN":    "",
+	}))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.ListenAddr != "127.0.0.1:8080" || cfg.SessionTTL != 168*time.Hour || cfg.SetupToken != "" {
+		t.Errorf("empty env vars changed defaults: %+v", cfg)
+	}
+}
+
+func TestLoadInvalidValues(t *testing.T) {
+	cases := []struct {
+		key   string
+		value string
+		want  string
+	}{
+		{"DUNLIN_LISTEN_ADDR", "   ", "DUNLIN_LISTEN_ADDR"},
+		{"DUNLIN_LOG_LEVEL", "verbose", "DUNLIN_LOG_LEVEL"},
+		{"DUNLIN_PUBLIC_URL", "ftp://example.com", "DUNLIN_PUBLIC_URL"},
+		{"DUNLIN_PUBLIC_URL", "https://example.com/sub", "DUNLIN_PUBLIC_URL"},
+		{"DUNLIN_PUBLIC_URL", "https://user:pass@example.com", "DUNLIN_PUBLIC_URL"},
+		{"DUNLIN_TRUSTED_PROXIES", "not-an-ip", "DUNLIN_TRUSTED_PROXIES"},
+		{"DUNLIN_TRUSTED_PROXIES", "10.0.0.0/33", "DUNLIN_TRUSTED_PROXIES"},
+		{"DUNLIN_COOKIE_SECURE", "sometimes", "DUNLIN_COOKIE_SECURE"},
+		{"DUNLIN_SESSION_TTL", "7d", "DUNLIN_SESSION_TTL"},
+		{"DUNLIN_SESSION_TTL", "0s", "DUNLIN_SESSION_TTL"},
+		{"DUNLIN_SHUTDOWN_TIMEOUT", "-1s", "DUNLIN_SHUTDOWN_TIMEOUT"},
+		{"DUNLIN_LOGIN_LOCK_DURATION", "soon", "DUNLIN_LOGIN_LOCK_DURATION"},
+		{"DUNLIN_LOGIN_IP_WINDOW", "0s", "DUNLIN_LOGIN_IP_WINDOW"},
+		{"DUNLIN_LOGIN_IP_BLOCK_DURATION", "-5m", "DUNLIN_LOGIN_IP_BLOCK_DURATION"},
+		{"DUNLIN_SETUP_TOKEN", "too-short", "DUNLIN_SETUP_TOKEN"},
+		{"DUNLIN_ENCRYPTION_KEY", "not-a-key", "DUNLIN_ENCRYPTION_KEY"},
+		{"DUNLIN_UNLOCK_ON_START", "maybe", "DUNLIN_UNLOCK_ON_START"},
+		{"DUNLIN_LOGIN_MAX_ATTEMPTS", "0", "DUNLIN_LOGIN_MAX_ATTEMPTS"},
+		{"DUNLIN_LOGIN_MAX_ATTEMPTS", "many", "DUNLIN_LOGIN_MAX_ATTEMPTS"},
+		{"DUNLIN_LOGIN_IP_MAX_FAILURES", "0", "DUNLIN_LOGIN_IP_MAX_FAILURES"},
+		{"DUNLIN_ARGON2_MEMORY_KIB", "512", "DUNLIN_ARGON2_MEMORY_KIB"},
+		{"DUNLIN_ARGON2_MEMORY_KIB", "99999999", "DUNLIN_ARGON2_MEMORY_KIB"},
+		{"DUNLIN_ARGON2_ITERATIONS", "0", "DUNLIN_ARGON2_ITERATIONS"},
+		{"DUNLIN_ARGON2_PARALLELISM", "0", "DUNLIN_ARGON2_PARALLELISM"},
+		{"DUNLIN_SSH_CONNECT_TIMEOUT", "0s", "DUNLIN_SSH_CONNECT_TIMEOUT"},
+		{"DUNLIN_SSH_CONNECT_TIMEOUT", "soon", "DUNLIN_SSH_CONNECT_TIMEOUT"},
+		{"DUNLIN_HOST_KEY_PENDING_TTL", "-1m", "DUNLIN_HOST_KEY_PENDING_TTL"},
+	}
+	for _, c := range cases {
+		t.Run(c.key+"="+c.value, func(t *testing.T) {
+			env := requireKeyEnv(nil)
+			env[c.key] = c.value
+			_, err := LoadFrom(lookup(env))
+			if err == nil {
+				t.Fatalf("expected error for %s=%q", c.key, c.value)
+			}
+			if !strings.Contains(err.Error(), c.want) {
+				t.Errorf("error %q does not mention %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestParseTrustedProxiesRejectsEmpty(t *testing.T) {
+	if _, err := parseTrustedProxies(" , "); err == nil {
+		t.Fatal("expected error for empty proxy list")
+	}
+}
+
+func TestParseEncryptionKeyRejectsWrongLength(t *testing.T) {
+	short := base64.StdEncoding.EncodeToString([]byte("too-short"))
+	if _, err := parseEncryptionKey(short); err == nil {
+		t.Fatal("expected error for a 9-byte key")
+	}
+}

@@ -1,0 +1,362 @@
+// Package config loads Dunlin's runtime configuration from environment
+// variables. Every knob is documented in backend/README.md; no configuration
+// file is read.
+package config
+
+import (
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// EnvPrefix is prepended to every environment variable Dunlin reads.
+const EnvPrefix = "DUNLIN_"
+
+// Argon2Params are the Argon2id parameters used for password hashing.
+type Argon2Params struct {
+	// MemoryKiB is the memory cost in KiB (Argon2 "m").
+	MemoryKiB uint32
+	// Iterations is the time cost (Argon2 "t").
+	Iterations uint32
+	// Parallelism is the degree of parallelism (Argon2 "p").
+	Parallelism uint8
+	// SaltLength is the random salt length in bytes.
+	SaltLength uint32
+	// KeyLength is the derived key length in bytes.
+	KeyLength uint32
+}
+
+// Config is the full runtime configuration. All fields are populated from
+// environment variables by Load/LoadFrom; Default holds the defaults.
+type Config struct {
+	ListenAddr string
+	DataDir    string
+	DBPath     string
+	LogLevel   slog.Level
+
+	// PublicURL is the canonical browser-facing origin (scheme://host[:port]),
+	// without a trailing slash. Empty means "derive from the request".
+	PublicURL string
+	// TrustedProxies lists the reverse proxies whose X-Forwarded-For and
+	// X-Forwarded-Proto headers are trusted. Empty disables proxy header use.
+	TrustedProxies []netip.Prefix
+	// CookieSecure is one of "auto", "true" or "false".
+	CookieSecure string
+
+	SessionTTL      time.Duration
+	SetupToken      string
+	EncryptionKey   []byte
+	UnlockOnStart   bool
+	ShutdownTimeout time.Duration
+
+	LoginMaxAttempts     int
+	LoginLockDuration    time.Duration
+	LoginIPMaxFailures   int
+	LoginIPWindow        time.Duration
+	LoginIPBlockDuration time.Duration
+
+	// SSHConnectTimeout bounds a whole SSH connection attempt, including
+	// proxy setup and jump hosts.
+	SSHConnectTimeout time.Duration
+	// HostKeyPendingTTL is how long a pending-host-key confirmation token
+	// (returned when a server's key has not been trusted yet) stays valid.
+	HostKeyPendingTTL time.Duration
+
+	Argon2 Argon2Params
+}
+
+// Default returns the built-in defaults. EncryptionKey is nil here and must be
+// supplied through DUNLIN_ENCRYPTION_KEY.
+func Default() Config {
+	return Config{
+		ListenAddr:           "127.0.0.1:8080",
+		DataDir:              "./data",
+		DBPath:               "",
+		LogLevel:             slog.LevelInfo,
+		PublicURL:            "",
+		TrustedProxies:       nil,
+		CookieSecure:         "auto",
+		SessionTTL:           168 * time.Hour,
+		SetupToken:           "",
+		EncryptionKey:        nil,
+		UnlockOnStart:        false,
+		ShutdownTimeout:      10 * time.Second,
+		LoginMaxAttempts:     5,
+		LoginLockDuration:    15 * time.Minute,
+		LoginIPMaxFailures:   20,
+		LoginIPWindow:        15 * time.Minute,
+		LoginIPBlockDuration: 15 * time.Minute,
+		SSHConnectTimeout:    10 * time.Second,
+		HostKeyPendingTTL:    10 * time.Minute,
+		Argon2: Argon2Params{
+			MemoryKiB:   64 * 1024,
+			Iterations:  3,
+			Parallelism: 2,
+			SaltLength:  16,
+			KeyLength:   32,
+		},
+	}
+}
+
+// Load reads configuration from the process environment.
+func Load() (Config, error) {
+	return LoadFrom(os.LookupEnv)
+}
+
+// LoadFrom reads configuration using the provided lookup function. It is
+// exported so tests can exercise the parser without touching the process
+// environment.
+func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
+	cfg := Default()
+
+	get := func(name string) (string, bool) {
+		v, ok := lookup(EnvPrefix + name)
+		if !ok || v == "" {
+			return "", false
+		}
+		return v, true
+	}
+
+	if v, ok := get("LISTEN_ADDR"); ok {
+		cfg.ListenAddr = strings.TrimSpace(v)
+		if cfg.ListenAddr == "" {
+			return cfg, errors.New("DUNLIN_LISTEN_ADDR must not be blank")
+		}
+	}
+	if v, ok := get("DATA_DIR"); ok {
+		cfg.DataDir = strings.TrimSpace(v)
+		if cfg.DataDir == "" {
+			return cfg, errors.New("DUNLIN_DATA_DIR must not be blank")
+		}
+	}
+	if v, ok := get("DB_PATH"); ok {
+		cfg.DBPath = strings.TrimSpace(v)
+		if cfg.DBPath == "" {
+			return cfg, errors.New("DUNLIN_DB_PATH must not be blank")
+		}
+	}
+	if cfg.DBPath == "" {
+		cfg.DBPath = filepath.Join(cfg.DataDir, "dunlin.db")
+	}
+
+	if v, ok := get("LOG_LEVEL"); ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "debug":
+			cfg.LogLevel = slog.LevelDebug
+		case "info":
+			cfg.LogLevel = slog.LevelInfo
+		case "warn", "warning":
+			cfg.LogLevel = slog.LevelWarn
+		case "error":
+			cfg.LogLevel = slog.LevelError
+		default:
+			return cfg, errors.New("DUNLIN_LOG_LEVEL must be one of debug, info, warn, error")
+		}
+	}
+
+	if v, ok := get("PUBLIC_URL"); ok {
+		origin, err := parsePublicURL(v)
+		if err != nil {
+			return cfg, fmt.Errorf("DUNLIN_PUBLIC_URL: %w", err)
+		}
+		cfg.PublicURL = origin
+	}
+
+	if v, ok := get("TRUSTED_PROXIES"); ok {
+		proxies, err := parseTrustedProxies(v)
+		if err != nil {
+			return cfg, fmt.Errorf("DUNLIN_TRUSTED_PROXIES: %w", err)
+		}
+		cfg.TrustedProxies = proxies
+	}
+
+	if v, ok := get("COOKIE_SECURE"); ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "auto":
+			cfg.CookieSecure = "auto"
+		case "true", "1", "yes":
+			cfg.CookieSecure = "true"
+		case "false", "0", "no":
+			cfg.CookieSecure = "false"
+		default:
+			return cfg, errors.New("DUNLIN_COOKIE_SECURE must be one of auto, true, false")
+		}
+	}
+
+	for _, d := range []struct {
+		name string
+		dst  *time.Duration
+	}{
+		{"SESSION_TTL", &cfg.SessionTTL},
+		{"SHUTDOWN_TIMEOUT", &cfg.ShutdownTimeout},
+		{"LOGIN_LOCK_DURATION", &cfg.LoginLockDuration},
+		{"LOGIN_IP_WINDOW", &cfg.LoginIPWindow},
+		{"LOGIN_IP_BLOCK_DURATION", &cfg.LoginIPBlockDuration},
+		{"SSH_CONNECT_TIMEOUT", &cfg.SSHConnectTimeout},
+		{"HOST_KEY_PENDING_TTL", &cfg.HostKeyPendingTTL},
+	} {
+		if v, ok := get(d.name); ok {
+			parsed, err := time.ParseDuration(strings.TrimSpace(v))
+			if err != nil {
+				return cfg, fmt.Errorf("DUNLIN_%s must be a Go duration such as 15m or 168h", d.name)
+			}
+			if parsed <= 0 {
+				return cfg, fmt.Errorf("DUNLIN_%s must be greater than zero", d.name)
+			}
+			*d.dst = parsed
+		}
+	}
+
+	if v, ok := get("SETUP_TOKEN"); ok {
+		if len([]rune(v)) < 16 {
+			return cfg, errors.New("DUNLIN_SETUP_TOKEN must be at least 16 characters when set")
+		}
+		cfg.SetupToken = v
+	}
+
+	if v, ok := get("ENCRYPTION_KEY"); ok {
+		key, err := parseEncryptionKey(v)
+		if err != nil {
+			return cfg, fmt.Errorf("DUNLIN_ENCRYPTION_KEY: %w", err)
+		}
+		cfg.EncryptionKey = key
+	}
+
+	if v, ok := get("UNLOCK_ON_START"); ok {
+		parsed, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return cfg, errors.New("DUNLIN_UNLOCK_ON_START must be true or false")
+		}
+		cfg.UnlockOnStart = parsed
+	}
+
+	for _, n := range []struct {
+		name string
+		dst  *int
+		min  int
+		max  int
+	}{
+		{"LOGIN_MAX_ATTEMPTS", &cfg.LoginMaxAttempts, 1, 1000},
+		{"LOGIN_IP_MAX_FAILURES", &cfg.LoginIPMaxFailures, 1, 1000000},
+	} {
+		if v, ok := get(n.name); ok {
+			parsed, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil || parsed < n.min || parsed > n.max {
+				return cfg, fmt.Errorf("DUNLIN_%s must be an integer between %d and %d", n.name, n.min, n.max)
+			}
+			*n.dst = parsed
+		}
+	}
+
+	for _, n := range []struct {
+		name string
+		dst  *uint32
+		min  uint32
+		max  uint32
+	}{
+		{"ARGON2_MEMORY_KIB", &cfg.Argon2.MemoryKiB, 1024, 1024 * 1024},
+		{"ARGON2_ITERATIONS", &cfg.Argon2.Iterations, 1, 100},
+	} {
+		if v, ok := get(n.name); ok {
+			parsed, err := strconv.ParseUint(strings.TrimSpace(v), 10, 32)
+			if err != nil || uint32(parsed) < n.min || uint32(parsed) > n.max {
+				return cfg, fmt.Errorf("DUNLIN_%s must be an integer between %d and %d", n.name, n.min, n.max)
+			}
+			*n.dst = uint32(parsed)
+		}
+	}
+	if v, ok := get("ARGON2_PARALLELISM"); ok {
+		parsed, err := strconv.ParseUint(strings.TrimSpace(v), 10, 8)
+		if err != nil || parsed < 1 || parsed > 64 {
+			return cfg, errors.New("DUNLIN_ARGON2_PARALLELISM must be an integer between 1 and 64")
+		}
+		cfg.Argon2.Parallelism = uint8(parsed)
+	}
+
+	if cfg.EncryptionKey == nil {
+		return cfg, errors.New("DUNLIN_ENCRYPTION_KEY is required: provide 32 random bytes encoded as base64 (for example: openssl rand -base64 32)")
+	}
+	return cfg, nil
+}
+
+// parsePublicURL validates and normalizes the browser-facing origin.
+func parsePublicURL(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", errors.New("must be a valid URL such as https://dunlin.example.com")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", errors.New("must use http or https")
+	}
+	if u.Host == "" {
+		return "", errors.New("must include a host")
+	}
+	if u.User != nil {
+		return "", errors.New("must not include user information")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("must not include a query string or fragment")
+	}
+	if u.Path != "" && u.Path != "/" {
+		return "", errors.New("must not include a path; sub-path deployment is not supported")
+	}
+	return scheme + "://" + strings.ToLower(u.Host), nil
+}
+
+func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if strings.Contains(part, "/") {
+			p, err := netip.ParsePrefix(part)
+			if err != nil {
+				return nil, fmt.Errorf("invalid CIDR %q", part)
+			}
+			out = append(out, p.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(part)
+		if err != nil {
+			return nil, fmt.Errorf("invalid IP address or CIDR %q", part)
+		}
+		addr = addr.Unmap().WithZone("")
+		out = append(out, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	if len(out) == 0 {
+		return nil, errors.New("must list at least one IP address or CIDR")
+	}
+	return out, nil
+}
+
+func parseEncryptionKey(raw string) ([]byte, error) {
+	s := strings.TrimSpace(raw)
+	for _, enc := range []*base64.Encoding{
+		base64.StdEncoding,
+		base64.RawStdEncoding,
+		base64.URLEncoding,
+		base64.RawURLEncoding,
+	} {
+		if b, err := enc.DecodeString(s); err == nil && len(b) == 32 {
+			return b, nil
+		}
+	}
+	if len(s) == 64 {
+		if b, err := hex.DecodeString(s); err == nil && len(b) == 32 {
+			return b, nil
+		}
+	}
+	return nil, errors.New("must be exactly 32 random bytes encoded as base64 (or 64 hex characters)")
+}

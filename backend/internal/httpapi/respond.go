@@ -1,0 +1,179 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"mime"
+	"net/http"
+	"strconv"
+
+	"github.com/teemosun/dunlin/backend/internal/auth"
+	"github.com/teemosun/dunlin/backend/internal/hosts"
+)
+
+// maxBodyBytes caps every JSON request body.
+const maxBodyBytes = 1 << 20
+
+// apiError is an HTTP-layer error with a stable machine-readable code.
+type apiError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *apiError) Error() string { return e.Code + ": " + e.Message }
+
+type errorDetail struct {
+	Code       string `json:"code"`
+	Message    string `json:"message"`
+	RetryAfter int    `json:"retry_after,omitempty"`
+}
+
+type errorBody struct {
+	Error errorDetail `json:"error"`
+}
+
+func newAPIError(status int, code, message string) *apiError {
+	return &apiError{Status: status, Code: code, Message: message}
+}
+
+// writeJSON writes a JSON response with the given status.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if v == nil {
+		return
+	}
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, errorBody{Error: errorDetail{Code: code, Message: message}})
+}
+
+func writeErrorWithRetry(w http.ResponseWriter, status int, code, message string, retryAfterSeconds int) {
+	writeJSON(w, status, errorBody{Error: errorDetail{Code: code, Message: message, RetryAfter: retryAfterSeconds}})
+}
+
+// decodeJSON decodes a single JSON object from the request body. It enforces
+// Content-Type: application/json, a 1 MiB body limit, known fields and no
+// trailing data. Error messages never echo the request body.
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	contentType := r.Header.Get("Content-Type")
+	if contentType == "" {
+		return newAPIError(http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json.")
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil || mediaType != "application/json" {
+		return newAPIError(http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json.")
+	}
+	if r.Body == nil {
+		return newAPIError(http.StatusBadRequest, "invalid_request", "A JSON request body is required.")
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return newAPIError(http.StatusRequestEntityTooLarge, "request_too_large", "The request body is too large.")
+		}
+		if errors.Is(err, io.EOF) {
+			return newAPIError(http.StatusBadRequest, "invalid_request", "A JSON request body is required.")
+		}
+		return newAPIError(http.StatusBadRequest, "invalid_request", "The request body is not valid JSON.")
+	}
+	// Reject a second JSON value or trailing garbage.
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return newAPIError(http.StatusRequestEntityTooLarge, "request_too_large", "The request body is too large.")
+		}
+		return newAPIError(http.StatusBadRequest, "invalid_request", "The request body must contain exactly one JSON object.")
+	}
+	return nil
+}
+
+// statusForAuthCode maps auth domain error codes to HTTP status codes.
+func statusForAuthCode(code string) int {
+	switch code {
+	case auth.CodeValidation, auth.CodeInvalidCurrentPassword:
+		return http.StatusBadRequest
+	case auth.CodeInvalidCredentials, auth.CodeInvalidCode, auth.CodeMFAChallengeInvalid, auth.CodeUnauthenticated:
+		return http.StatusUnauthorized
+	case auth.CodeSetupTokenRequired, auth.CodeInvalidSetupToken:
+		return http.StatusForbidden
+	case auth.CodeNotFound:
+		return http.StatusNotFound
+	case auth.CodeAlreadyInitialized, auth.CodeTOTPAlreadyEnabled, auth.CodeTOTPNotEnabled, auth.CodeTOTPNotSetup:
+		return http.StatusConflict
+	case auth.CodeAccountLocked, auth.CodeRateLimited, auth.CodeTooManyAttempts:
+		return http.StatusTooManyRequests
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+// statusForHostCode maps host domain error codes to HTTP status codes.
+func statusForHostCode(code string) int {
+	switch code {
+	case hosts.CodeValidation, hosts.CodeHostKeyTokenInvalid:
+		return http.StatusBadRequest
+	case hosts.CodeNotFound:
+		return http.StatusNotFound
+	case hosts.CodeGroupNameTaken, hosts.CodeHostInUse, hosts.CodeHostKeyMismatch:
+		return http.StatusConflict
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+// writeRequestError renders an error produced by a handler. Domain errors are
+// mapped to their HTTP status; unexpected errors are logged and replaced with
+// a generic message.
+func (s *Server) writeRequestError(w http.ResponseWriter, r *http.Request, err error) {
+	var apiErr *apiError
+	if errors.As(err, &apiErr) {
+		writeError(w, apiErr.Status, apiErr.Code, apiErr.Message)
+		return
+	}
+	var hostErr *hosts.Error
+	if errors.As(err, &hostErr) {
+		status := statusForHostCode(hostErr.Code)
+		if status >= http.StatusInternalServerError {
+			s.log.Error("request failed",
+				"request_id", requestIDFrom(r.Context()),
+				"code", hostErr.Code,
+			)
+		}
+		writeError(w, status, hostErr.Code, hostErr.Message)
+		return
+	}
+	var authErr *auth.Error
+	if errors.As(err, &authErr) {
+		status := statusForAuthCode(authErr.Code)
+		if status >= http.StatusInternalServerError {
+			s.log.Error("request failed",
+				"request_id", requestIDFrom(r.Context()),
+				"code", authErr.Code,
+			)
+		}
+		retrySeconds := 0
+		if authErr.RetryAfter > 0 {
+			retrySeconds = int(math.Ceil(authErr.RetryAfter.Seconds()))
+			if retrySeconds < 1 {
+				retrySeconds = 1
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(retrySeconds))
+		}
+		writeErrorWithRetry(w, status, authErr.Code, authErr.Message, retrySeconds)
+		return
+	}
+	s.log.Error("request failed",
+		"request_id", requestIDFrom(r.Context()),
+		"error", err,
+	)
+	writeError(w, http.StatusInternalServerError, "internal_error", "An internal error occurred.")
+}
