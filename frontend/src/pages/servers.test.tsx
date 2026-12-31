@@ -164,6 +164,36 @@ describe('Servers list', () => {
     );
     await waitFor(() => expect(screen.queryByText('atlas')).not.toBeInTheDocument());
   });
+
+  it('edits the host colour and icon and shows them in the list', async () => {
+    const updated = makeHost({ id: 1, color: 'sea-glass', icon: 'archive' });
+    const { calls } = routes([makeHost()], [makeGroup()], {
+      'PUT /api/v1/hosts/1': () => jsonResponse(200, updated),
+    });
+    const { user: actor } = renderApp('/servers');
+    await screen.findByRole('heading', { name: 'Edit server' });
+
+    await actor.selectOptions(screen.getByLabelText('Colour'), 'sea-glass');
+    await actor.selectOptions(screen.getByLabelText('Icon'), 'archive');
+    await actor.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.method === 'PUT' && call.url === '/api/v1/hosts/1')).toBe(true),
+    );
+    const saveCall = calls.find((call) => call.method === 'PUT' && call.url === '/api/v1/hosts/1')!;
+    expect(JSON.parse(saveCall.body!)).toMatchObject({ color: 'sea-glass', icon: 'archive' });
+  });
+
+  it('keeps an unknown stored colour or icon as a custom option', async () => {
+    routes([makeHost({ id: 1, color: 'legacy-colour', icon: 'legacy-icon' })]);
+    renderApp('/servers');
+    await screen.findByRole('heading', { name: 'Edit server' });
+
+    expect(screen.getByLabelText('Colour')).toHaveValue('legacy-colour');
+    expect(screen.getByLabelText('Icon')).toHaveValue('legacy-icon');
+    expect(screen.getByRole('option', { name: 'Custom colour (kept)' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Custom icon (kept)' })).toBeInTheDocument();
+  });
 });
 
 describe('Servers connection test and host keys', () => {

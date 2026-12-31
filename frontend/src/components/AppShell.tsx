@@ -21,6 +21,7 @@ import { cx } from '../lib/cx';
 import { Link } from './Link';
 import { BrandMark } from './BrandMark';
 import { Icon } from './Icon';
+import { hostColor, hostIconName } from '../hosts/appearance';
 import { IconButton } from './IconButton';
 import { LanguageToggle, ThemeToggle } from './Toggles';
 import { StatusDot, type StatusTone } from './StatusDot';
@@ -325,7 +326,23 @@ export function AppShell({
                         aria-hidden="true"
                       />
                       <span className="host-copy">
-                        <span className="host-name">{host.name}</span>
+                        <span className="host-name">
+                          {hostIconName(host) ? (
+                            <Icon
+                              name={hostIconName(host)!}
+                              className="host-icon-color"
+                              data-color={hostColor(host)?.value ?? ''}
+                            />
+                          ) : null}
+                          {host.name}
+                          {hostColor(host) ? (
+                            <span
+                              className="host-color-swatch"
+                              data-color={hostColor(host)!.value}
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                        </span>
                         <span className="host-address">{hostUserAtAddress(host)}</span>
                       </span>
                       <span className="host-latency">{hostLatencyText(host, t)}</span>

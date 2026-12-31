@@ -1171,3 +1171,93 @@
     width: 100%;
   }
 }
+
+/* ---------- Host colour / icon (D10) ---------- */
+
+.host-color-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+}
+
+.host-color-swatch[data-color='sea-glass'] {
+  background: var(--accent);
+}
+
+.host-color-swatch[data-color='tide-blue'] {
+  background: var(--chart-memory);
+}
+
+.host-color-swatch[data-color='buoy-yellow'] {
+  background: var(--chart-network);
+}
+
+.host-color-swatch[data-color='kelp-green'] {
+  background: var(--success);
+}
+
+.host-color-swatch[data-color='signal-red'] {
+  background: var(--danger);
+}
+
+.host-cell-icon {
+  color: var(--text-3);
+}
+
+.host-cell-icon[data-color='sea-glass'],
+.host-icon-color[data-color='sea-glass'] {
+  color: var(--accent);
+}
+
+.host-cell-icon[data-color='tide-blue'],
+.host-icon-color[data-color='tide-blue'] {
+  color: var(--chart-memory);
+}
+
+.host-cell-icon[data-color='buoy-yellow'],
+.host-icon-color[data-color='buoy-yellow'] {
+  color: var(--chart-network);
+}
+
+.host-cell-icon[data-color='kelp-green'],
+.host-icon-color[data-color='kelp-green'] {
+  color: var(--success);
+}
+
+.host-cell-icon[data-color='signal-red'],
+.host-icon-color[data-color='signal-red'] {
+  color: var(--danger);
+}
+
+/* The rail host name may carry an icon and a colour marker inline. */
+.host-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.host-name .icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--rail-muted);
+  stroke-width: 1.7;
+}
+
+.host-name .host-color-swatch {
+  width: 8px;
+  height: 8px;
+  border-color: transparent;
+}
+
+.servers-table .host-color-swatch {
+  margin-left: 2px;
+}
+
+.cell-name .icon.host-cell-icon {
+  width: 14px;
+  height: 14px;
+}

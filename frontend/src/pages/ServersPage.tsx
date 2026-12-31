@@ -17,6 +17,7 @@ import {
   sortGroups,
 } from '../hosts/presentation';
 import { errorCopy, type ErrorCopy } from '../i18n/errors';
+import { hostColor, hostIconName } from '../hosts/appearance';
 import { useI18n } from '../i18n/I18nProvider';
 import { ViewState } from './ViewState';
 import { GroupManager } from './servers/GroupManager';
@@ -241,7 +242,21 @@ export function ServersPage() {
                         <td>
                           <span className="cell-name">
                             <StatusDot tone={hostStatusValue} />
+                            {hostIconName(host) ? (
+                              <Icon
+                                name={hostIconName(host)!}
+                                className="host-cell-icon"
+                                data-color={hostColor(host)?.value ?? ''}
+                              />
+                            ) : null}
                             <span>{host.name}</span>
+                            {hostColor(host) ? (
+                              <span
+                                className="host-color-swatch"
+                                data-color={hostColor(host)!.value}
+                                aria-hidden="true"
+                              />
+                            ) : null}
                           </span>
                           <div className="cell-mono server-address">
                             {host.username}@{host.address}

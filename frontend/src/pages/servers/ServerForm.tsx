@@ -18,6 +18,12 @@ import { Icon } from '../../components/Icon';
 import { Spinner } from '../../components/Spinner';
 import { errorCopy, type ErrorCopy } from '../../i18n/errors';
 import { useI18n } from '../../i18n/I18nProvider';
+import {
+  HOST_COLOR_PRESETS,
+  HOST_ICON_PRESETS,
+  hostColorPreset,
+  hostIconPreset,
+} from '../../hosts/appearance';
 import type { TFunction } from '../../i18n/types';
 import { HostKeyDialog } from './HostKeyDialog';
 import {
@@ -722,6 +728,65 @@ export function ServerForm({
               {t('servers.form.envAdd')}
             </Button>
           </div>
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor="server-form-color">
+            {t('servers.form.color')}
+          </label>
+          <div className="field-inline">
+            <select
+              id="server-form-color"
+              className="input select-input"
+              value={form.color}
+              onChange={(event) => patch('color', event.target.value)}
+            >
+              <option value="">{t('servers.form.colorNone')}</option>
+              {HOST_COLOR_PRESETS.map((preset) => (
+                <option key={preset.value} value={preset.value}>
+                  {t(preset.labelKey)}
+                </option>
+              ))}
+              {form.color !== '' && !hostColorPreset(form.color) ? (
+                <option value={form.color}>{t('servers.form.colorCustom')}</option>
+              ) : null}
+            </select>
+            {hostColorPreset(form.color) ? (
+              <span
+                className="host-color-swatch"
+                data-color={form.color}
+                aria-hidden="true"
+              />
+            ) : null}
+          </div>
+          <p className="field-hint">{t('servers.form.colorHint')}</p>
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor="server-form-icon">
+            {t('servers.form.icon')}
+          </label>
+          <div className="field-inline">
+            <select
+              id="server-form-icon"
+              className="input select-input"
+              value={form.icon}
+              onChange={(event) => patch('icon', event.target.value)}
+            >
+              <option value="">{t('servers.form.iconNone')}</option>
+              {HOST_ICON_PRESETS.map((preset) => (
+                <option key={preset.value} value={preset.value}>
+                  {t(preset.labelKey)}
+                </option>
+              ))}
+              {form.icon !== '' && !hostIconPreset(form.icon) ? (
+                <option value={form.icon}>{t('servers.form.iconCustom')}</option>
+              ) : null}
+            </select>
+            {hostIconPreset(form.icon) ? (
+              <Icon name={hostIconPreset(form.icon)!.value} />
+            ) : null}
+          </div>
+          <p className="field-hint">{t('servers.form.iconHint')}</p>
         </div>
 
         <TextareaField

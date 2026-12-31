@@ -15,6 +15,8 @@ export interface ServerFormState {
   username: string;
   authType: 'password' | 'private_key';
   term: string;
+  color: string;
+  icon: string;
   notes: string;
   sortOrder: string;
   env: EnvRow[];
@@ -50,6 +52,8 @@ export function formStateFromHost(host: Host | null): ServerFormState {
       username: '',
       authType: 'password',
       term: DEFAULT_TERM,
+      color: '',
+      icon: '',
       notes: '',
       sortOrder: '0',
       env: [],
@@ -74,6 +78,8 @@ export function formStateFromHost(host: Host | null): ServerFormState {
     username: host.username,
     authType: host.auth_type,
     term: host.term,
+    color: host.color,
+    icon: host.icon,
     notes: host.notes,
     sortOrder: String(host.sort_order),
     env: Object.entries(host.env).map(([key, value]) => ({ id: nextEnvRowId(), key, value })),
@@ -308,8 +314,8 @@ export function buildHostInput(
     name,
     group_id: state.groupId === '' ? null : Number(state.groupId),
     sort_order: sortOrder ?? 0,
-    color: host?.color ?? '',
-    icon: host?.icon ?? '',
+    color: state.color.trim(),
+    icon: state.icon.trim(),
     notes: state.notes,
     address,
     port: port ?? 22,
