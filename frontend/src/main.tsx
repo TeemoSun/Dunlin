@@ -10,6 +10,7 @@ import './styles/base.css';
 import './styles/components.css';
 import './styles/management.css';
 import './styles/terminal.css';
+import './styles/files.css';
 
 const container = document.getElementById('root');
 if (!container) {

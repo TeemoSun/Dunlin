@@ -129,6 +129,33 @@ export function mockApi(routes: RouteTable) {
   return { calls, fetchMock };
 }
 
+export interface SftpFixture {
+  path: string;
+  parent: string;
+  home: string;
+  entries: Array<{
+    name: string;
+    path: string;
+    type: 'file' | 'directory' | 'symlink' | 'other';
+    size: number;
+    mode: string;
+    modified_at: string;
+    link_target?: string;
+  }>;
+  truncated?: boolean;
+}
+
+/** A directory-listing response for the SFTP list endpoint. */
+export function sftpList(fixture: SftpFixture): Response {
+  return jsonResponse(200, {
+    path: fixture.path,
+    parent: fixture.parent,
+    home: fixture.home,
+    entries: fixture.entries,
+    truncated: fixture.truncated ?? false,
+  });
+}
+
 export const requests = {
   status: (initialized = true, setupTokenRequired = false) =>
     jsonResponse(200, { initialized, setup_token_required: setupTokenRequired }),

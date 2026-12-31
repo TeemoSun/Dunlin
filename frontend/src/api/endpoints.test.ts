@@ -23,6 +23,66 @@ const HOST_INPUT = {
   proxy_username: '',
 };
 
+describe('SFTP endpoint wrappers', () => {
+  beforeEach(() => {
+    setCsrfToken(null);
+  });
+
+  it('lists a directory with and without a path, encoding special characters', async () => {
+    const { calls } = mockApi({
+      'GET /api/v1/sftp/hosts/3/list': () => jsonResponse(200, { path: '/home/u', parent: '/home', home: '/home/u', entries: [], truncated: false }),
+      'GET /api/v1/sftp/hosts/3/list?path=%2Fhome%2Fu%2Fa%20b%23c%3Fd': () => jsonResponse(200, { path: '/home/u/a b#c?d', parent: '/home/u', home: '/home/u', entries: [], truncated: false }),
+    });
+    await api.listSftpDirectory(3);
+    await api.listSftpDirectory(3, '/home/u/a b#c?d');
+    expect(calls[0]?.url).toBe('/api/v1/sftp/hosts/3/list');
+    expect(calls[1]?.url).toBe('/api/v1/sftp/hosts/3/list?path=%2Fhome%2Fu%2Fa%20b%23c%3Fd');
+    expect(calls[0]?.method).toBe('GET');
+    expect(calls[0]?.headers['X-CSRF-Token']).toBeUndefined();
+  });
+
+  it('calls each file operation with the documented method, body and CSRF header', async () => {
+    const { calls } = mockApi({
+      'POST /api/v1/sftp/hosts/3/mkdir': () => jsonResponse(201, { name: 'x' }),
+      'POST /api/v1/sftp/hosts/3/rename': () => jsonResponse(200, { name: 'b' }),
+      'POST /api/v1/sftp/hosts/3/copy': () => jsonResponse(200, { name: 'b' }),
+      'POST /api/v1/sftp/hosts/3/move': () => jsonResponse(200, { name: 'b' }),
+      'POST /api/v1/sftp/hosts/3/delete': () => jsonResponse(200, { deleted: 2 }),
+      'POST /api/v1/sftp/hosts/3/chmod': () => jsonResponse(200, { name: 'a', mode: '0755' }),
+      'GET /api/v1/sftp/hosts/3/preview?path=%2Fhome%2Fu%2Fa%20b': () => jsonResponse(200, { kind: 'text' }),
+    });
+    setCsrfToken('csrf-sftp');
+
+    await api.mkdirSftp(3, '/home/u/new');
+    await api.renameSftp(3, '/home/u/a', 'b');
+    await api.copySftp(3, '/home/u/a', '/home/u/b', true);
+    await api.moveSftp(3, '/home/u/a', '/home/u/b');
+    await api.deleteSftp(3, ['/home/u/a', '/home/u/dir'], true);
+    await api.chmodSftp(3, '/home/u/a', '0755');
+    await api.getSftpPreview(3, '/home/u/a b');
+
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      'POST /api/v1/sftp/hosts/3/mkdir',
+      'POST /api/v1/sftp/hosts/3/rename',
+      'POST /api/v1/sftp/hosts/3/copy',
+      'POST /api/v1/sftp/hosts/3/move',
+      'POST /api/v1/sftp/hosts/3/delete',
+      'POST /api/v1/sftp/hosts/3/chmod',
+      'GET /api/v1/sftp/hosts/3/preview?path=%2Fhome%2Fu%2Fa%20b',
+    ]);
+    expect(JSON.parse(calls[0]!.body!)).toEqual({ path: '/home/u/new' });
+    expect(JSON.parse(calls[1]!.body!)).toEqual({ path: '/home/u/a', new_name: 'b' });
+    expect(JSON.parse(calls[2]!.body!)).toEqual({ from: '/home/u/a', to: '/home/u/b', recursive: true });
+    expect(JSON.parse(calls[3]!.body!)).toEqual({ from: '/home/u/a', to: '/home/u/b' });
+    expect(JSON.parse(calls[4]!.body!)).toEqual({ paths: ['/home/u/a', '/home/u/dir'], recursive: true });
+    expect(JSON.parse(calls[5]!.body!)).toEqual({ path: '/home/u/a', mode: '0755' });
+    for (let i = 0; i < 6; i += 1) {
+      expect(calls[i]?.headers['X-CSRF-Token']).toBe('csrf-sftp');
+    }
+    expect(calls[6]?.headers['X-CSRF-Token']).toBeUndefined();
+  });
+});
+
 describe('management endpoint wrappers', () => {
   beforeEach(() => {
     setCsrfToken(null);

@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { jsonResponse, makeGroup, makeHost, mockApi, requests } from '../test/fixtures';
+import { jsonResponse, makeGroup, makeHost, mockApi, requests, sftpList } from '../test/fixtures';
 import { renderApp } from '../test/renderApp';
 
 function authenticatedRoutes(
@@ -17,6 +17,22 @@ function authenticatedRoutes(
     'GET /api/v1/audit-logs?limit=50': () => jsonResponse(200, { items: [], next_before: null }),
     'GET /api/v1/auth/sessions': () => jsonResponse(200, { sessions: [] }),
     'GET /api/v1/terminal/sessions': () => requests.terminalSessions([]),
+    'GET /api/v1/sftp/hosts/1/list': () =>
+      sftpList({
+        path: '/home/teemo',
+        parent: '/home',
+        home: '/home/teemo',
+        entries: [
+          {
+            name: 'notes.txt',
+            path: '/home/teemo/notes.txt',
+            type: 'file',
+            size: 12,
+            mode: '0644',
+            modified_at: '2026-03-01T12:00:00Z',
+          },
+        ],
+      }),
     ...overrides,
   });
 }
@@ -100,7 +116,7 @@ describe('host workspace', () => {
     expect(await screen.findByText('No open sessions on atlas')).toBeInTheDocument();
     const viewSwitch = screen.getByRole('navigation', { name: 'Host views' });
     await actor.click(within(viewSwitch).getByRole('link', { name: 'Files' }));
-    expect(await screen.findByText('Files arrive in a later phase')).toBeInTheDocument();
+    expect(await screen.findByText('notes.txt')).toBeInTheDocument();
     expect(window.location.pathname).toBe('/hosts/1/files');
     expect(within(viewSwitch).getByRole('link', { name: 'Files' })).toHaveAttribute(
       'aria-current',

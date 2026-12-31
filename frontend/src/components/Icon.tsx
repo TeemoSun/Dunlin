@@ -141,6 +141,53 @@ const ICON_PATHS = {
       <path d="m15.8 15.8 4.2 4.2" />
     </>
   ),
+
+  'folder-open': (
+    <>
+      <path d="M3.6 7.1a2 2 0 0 1 2-2h3.6l2.1 2.4h7.1a2 2 0 0 1 2 2v7.6a2 2 0 0 1-2 2H5.6a2 2 0 0 1-2-2Z" />
+      <path d="M3.6 10.6h16.8" />
+    </>
+  ),
+  'file-text': (
+    <>
+      <path d="M7 3.8h6.1L18 8.7v10.3a1.2 1.2 0 0 1-1.2 1.2H7.2A1.2 1.2 0 0 1 6 19V5a1.2 1.2 0 0 1 1-1.2Z" />
+      <path d="M13 4v4.8h4.8M9 13h6M9 16h4" />
+    </>
+  ),
+  archive: (
+    <>
+      <rect x="3.8" y="4.6" width="16.4" height="4.2" rx="1" />
+      <path d="M5.4 8.8v8.6a1.6 1.6 0 0 0 1.6 1.6h10a1.6 1.6 0 0 0 1.6-1.6V8.8M10 12.4h4" />
+    </>
+  ),
+  home: (
+    <>
+      <path d="m4 11 8-6.6 8 6.6" />
+      <path d="M6.2 9.6v8.2a1.4 1.4 0 0 0 1.4 1.4h8.8a1.4 1.4 0 0 0 1.4-1.4V9.6M10 19.2v-4.8h4v4.8" />
+    </>
+  ),
+  image: (
+    <>
+      <rect x="4" y="5" width="16" height="14" rx="1.6" />
+      <circle cx="9" cy="10" r="1.4" />
+      <path d="m5 17 4.6-4.2 3.2 2.8 2.6-2.2L20 17" />
+    </>
+  ),
+  'more-horizontal': (
+    <>
+      <circle cx="6" cy="12" r="1.1" />
+      <circle cx="12" cy="12" r="1.1" />
+      <circle cx="18" cy="12" r="1.1" />
+    </>
+  ),
+  sort: <path d="M8 5v14M8 19l-3-3M8 19l3-3M16 19V5M16 5l-3 3M16 5l3 3" />,
+  'file-plus': (
+    <>
+      <path d="M7 3.8h6.1L18 8.7v10.3a1.2 1.2 0 0 1-1.2 1.2H7.2A1.2 1.2 0 0 1 6 19V5a1.2 1.2 0 0 1 1-1.2Z" />
+      <path d="M13 4v4.8h4.8M12 11.6v5M9.5 14.1h5" />
+    </>
+  ),
+  'corner-up-left': <path d="M9 6 4.5 10.5 9 15M4.5 10.5H14a5 5 0 0 1 5 5V19" />,
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

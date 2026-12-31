@@ -145,3 +145,40 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
 
   return payload as T;
 }
+
+/**
+ * Builds the shared {@link ApiError} from a raw error response for transports
+ * that cannot use {@link apiRequest}: the XHR upload and the streaming
+ * download/zip requests in `api/sftp.ts`. `retryAfterHeader` lets those
+ * transports honour the `Retry-After` response header (SFTP concurrency
+ * errors send it without a body field).
+ */
+export function apiErrorFromResponse(
+  status: number,
+  statusText: string,
+  payload: unknown,
+  retryAfterHeader?: string | null,
+): ApiError {
+  const { code, message, retryAfter } = parseErrorEnvelope(payload);
+  let headerWait: number | undefined;
+  if (retryAfterHeader) {
+    const parsed = Number(retryAfterHeader);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      headerWait = parsed;
+    }
+  }
+  return new ApiError(
+    code ?? 'unexpected',
+    message ?? (statusText || 'The request did not complete.'),
+    status,
+    retryAfter ?? headerWait,
+  );
+}
+
+/**
+ * Reports a 401 from a non-JSON transport (upload XHR / streaming fetch) to the
+ * registered session handler, matching apiRequest's behaviour.
+ */
+export function notifyUnauthorized(): void {
+  unauthorizedHandler?.();
+}
