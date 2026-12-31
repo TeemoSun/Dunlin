@@ -6,6 +6,8 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -20,6 +22,7 @@ import (
 	"github.com/teemosun/dunlin/backend/internal/monitoring"
 	"github.com/teemosun/dunlin/backend/internal/sftp"
 	"github.com/teemosun/dunlin/backend/internal/terminal"
+	"github.com/teemosun/dunlin/backend/internal/webui"
 )
 
 // SessionCookieName is the name of the session cookie. It is HttpOnly,
@@ -54,6 +57,10 @@ type Options struct {
 	CookieSecure string
 	// Health is called by GET /healthz (typically (*sql.DB).PingContext).
 	Health func(context.Context) error
+	// WebUI is the built front-end bundle served at / and for client-side
+	// routes. Nil means the embedded placeholder page (the binary was built
+	// without a front-end); see internal/webui.
+	WebUI fs.FS
 }
 
 // Server is the HTTP handler.
@@ -72,6 +79,7 @@ type Server struct {
 	trustedProxies []netip.Prefix
 	cookieSecure   string
 	health         func(context.Context) error
+	web            *webui.Handler
 
 	mux     *http.ServeMux
 	handler http.Handler
@@ -102,7 +110,21 @@ func New(opts Options) (*Server, error) {
 		publicScheme = strings.SplitN(publicURL, "://", 2)[0]
 	}
 
+	webFS := opts.WebUI
+	webNotice := ""
+	if !webui.HasIndex(webFS) {
+		// No usable bundle: serve the embedded "front-end not built" page so a
+		// fresh checkout still answers / with an explanatory document.
+		webFS = webui.Placeholder()
+		webNotice = "dunlin-frontend: placeholder-build"
+	}
+	webHandler, err := webui.New(webFS, webui.Options{Notice: webNotice})
+	if err != nil {
+		return nil, fmt.Errorf("httpapi: web UI: %w", err)
+	}
+
 	s := &Server{
+		web:            webHandler,
 		auth:           opts.Auth,
 		audit:          opts.Audit,
 		hosts:          opts.Hosts,
@@ -266,9 +288,20 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/agent/hosts/{id}/monitoring/latest", s.agentAuth(apikeys.PermMetrics, s.handleAgentMonitoringLatest))
 	m.HandleFunc("GET /api/v1/agent/hosts/{id}/monitoring/processes", s.agentAuth(apikeys.PermMetrics, s.handleAgentMonitoringProcesses))
 
-	// API-only for now: the embedded SPA will replace this fallback in a
-	// later milestone.
-	m.HandleFunc("/", s.handleNotFound)
+	// Unknown API paths (any method) stay JSON 404. A methodless pattern is
+	// used so a wrong method on a known API route still lands here, matching
+	// the existing contract; the more specific method+path registrations win
+	// over this pattern in ServeMux precedence.
+	m.HandleFunc("/api", s.handleNotFound)
+	m.HandleFunc("/api/", s.handleNotFound)
+	// Non-GET methods on /healthz and unknown /healthz/... paths keep the old
+	// JSON 404 (GET /healthz is handled above).
+	m.HandleFunc("/healthz", s.handleNotFound)
+	m.HandleFunc("/healthz/", s.handleNotFound)
+
+	// Everything else is the embedded single-page app: static files under
+	// assets/ and fonts/, and index.html for client-side routes.
+	m.HandleFunc("/", s.handleWebUI)
 
 	s.mux = m
 }
@@ -345,4 +378,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
 	writeError(w, http.StatusNotFound, "not_found", "The requested resource was not found.")
+}
+
+// handleWebUI serves the embedded front-end. The handler enforces GET/HEAD,
+// SPA fallback, static cache headers and path safety.
+func (s *Server) handleWebUI(w http.ResponseWriter, r *http.Request) {
+	s.web.ServeHTTP(w, r)
 }

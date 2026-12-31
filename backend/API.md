@@ -6,8 +6,9 @@
 > 终端 WebSocket、SFTP 文件浏览/上传/下载/操作/预览接口、主机监控读取接口（5D）、API Key 管理与 Agent API（5E，
 > 含 SFTP 与监控读取）、健康检查。实现与本文不一致时以实现为准并请提 issue/修正文档。
 >
-> 接口路径全部为 `/api/v1/...`，仅 `/healthz` 例外。基地址即部署访问源（如 `https://dunlin.example.com`）。
-> 子路径部署（`BASE_PATH`）不支持。
+> API 路径全部为 `/api/v1/...`，另有 `/healthz` 与同源提供的前端页面及静态资源（见 5.0）。基地址即部署访问源
+> （如 `https://dunlin.example.com`）。子路径部署（`BASE_PATH`）不支持。
+> 本文档只描述 API；浏览器界面由内嵌在 Go 二进制中的 React 前端提供。
 
 ## 1. 通用约定
 
@@ -187,6 +188,29 @@
 - 所有阈值仅通过环境变量配置且全部自动过期，不存在永久封禁。
 
 ## 5. 接口
+
+### 5.0 前端页面与静态资源（非 API，供参考）
+
+Go 服务把构建后的 React 单页应用嵌入二进制并同源提供；行为如下（详见 `backend/README.md` 与
+`docs/deployment.md`）：
+
+| 请求 | 响应 |
+| --- | --- |
+| `GET /`、`GET /login`、`GET /setup`、`GET /hosts/1/terminal`、`GET /servers` 等前端路径（含尾斜杠） | `200 text/html; charset=utf-8`，返回 `index.html`；`Cache-Control: no-store` |
+| `GET /assets/*`、`GET /fonts/*`、`GET /theme-init.js`、`GET /mark.svg` | 对应静态文件及正确 Content-Type（`text/javascript`、`text/css`、`font/woff2`、`image/svg+xml` 等） |
+| 不存在的资产（`/assets/*`、`/fonts/*`、任何带扩展名的路径）或目录路径 | `404` JSON `{"error":{"code":"not_found",...}}`，**不会**回退到 `index.html` |
+| 非 GET/HEAD 的前端路径 | `405` JSON `{"error":{"code":"method_not_allowed",...}}`，`Allow: GET, HEAD` |
+| 未匹配的 `/api/...`（任意方法） | `404` JSON `not_found`（与既有约定一致） |
+| 已知 API 路径的错误方法 | `404` JSON `not_found`（沿用既有约定，不是 405） |
+| `/healthz` | 见 5.1；非 GET 仍为 JSON 404 |
+
+静态缓存：`/assets/*` → `public, max-age=31536000, immutable`（内容哈希文件名）；`/fonts/*` →
+`public, max-age=86400`；`theme-init.js`、`mark.svg` → `no-cache`；`index.html` 与全部 API/错误响应 →
+`no-store`。所有响应（含静态与 404）保留 CSP、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、
+`Referrer-Policy`、`Permissions-Policy`、CORP/COOP 与 HTTPS 下的 HSTS；CSP 不包含 `unsafe-inline`/`unsafe-eval`。
+
+目录请求不会列出文件；`..` 路径段、点文件与反斜杠/NUL 一律拒绝。前端为客户端路由（history API），
+服务端对未知的非资产前端路径统一返回 `index.html`，由前端路由显示页面或 404 视图。
 
 ### 5.1 `GET /healthz`
 
@@ -1977,6 +2001,8 @@ curl -s -H "Authorization: Bearer $METRICS_KEY" "$BASE/api/v1/agent/hosts/$HOST/
 
 ## 8. 尚未实现的接口（规划中，勿依赖）
 
+- 前端静态资源嵌入已实现（见 5.0 与 `backend/README.md`）；前端页面的后续阶段（终端、SFTP 传输队列、监控图表、
+  主机/API Key/审计管理等视图）仍在并行交付，**不属于 API 范围**；本文档仅覆盖 HTTP 接口。
 - SFTP 文件接口与主机监控采集/查询已实现（Web API 5C/5D 与 Agent API 5E.9/5E.10）；SFTP 传输队列的 UI/前端部分、
   监控采集的 UI 属于前端任务；
 - 终端快速连接（不保存主机的终端会话；A15 的终端形态）：当前创建终端会话只接受已保存主机的 `host_id`；

@@ -36,11 +36,15 @@ coverage.out
 **/*.pem
 **/*.key
 
-# 构建产物与依赖（当前阶段不需要 Node；保留给以后的前端构建）
+# 构建产物与依赖。前端源码（frontend/index.html、src/、public/、package*.json）
+# 需要进入构建上下文；只排除依赖与本地构建产物。注意不要用 **/dist 这类规则：
+# 它会连带排除 backend/internal/webui/dist（Go 嵌入目录）。
 backend/bin
 backend/dunlin
 bin
 dist
 node_modules
 **/node_modules
-**/dist
+frontend/dist
+frontend/node_modules
+backend/internal/webui/dist

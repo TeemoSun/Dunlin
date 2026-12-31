@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Dunlin — frontend not built</title>
+  </head>
+  <body>
+    <main>
+      <h1>Dunlin</h1>
+      <p>
+        <strong>Frontend not built.</strong> This binary was compiled without the
+        React front-end bundle. Run <code>make build</code> from the repository
+        root, or use the Docker image, which builds the front-end inside the
+        image.
+      </p>
+      <p lang="zh-CN">
+        <strong>前端尚未构建。</strong>当前二进制没有包含 React 前端产物。请在仓库根目录运行
+        <code>make build</code>，或使用 Docker 镜像（镜像构建阶段会自动构建前端）。
+      </p>
+      <p>
+        The JSON API is available under <code>/api/v1/</code>; the health check
+        is at <code>/healthz</code>.
+      </p>
+    </main>
+  </body>
+</html>
