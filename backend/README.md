@@ -1156,8 +1156,7 @@ CGO_ENABLED=0 go build ./...   # 纯 Go 构建（干净 checkout 得到占位页
 
 ## 尚未实现 / 已知限制（截至 BT6）
 
-- 前端嵌入与静态资源服务已实现（`internal/webui`）；前端本身仍在分阶段交付，终端/SFTP/监控等页面可能是
-  占位视图，详见 `frontend/README.md`。CSP 保持严格；后续若引入需要内联样式的库需重新评估，不要直接放宽。
+- 前端嵌入与静态资源服务已实现（`internal/webui`）；正式前端页面（终端、Files、Monitor 与各管理页）已全部实现，详见 `frontend/README.md`。CSP 保持严格；后续若引入需要内联样式的库需重新评估，不要直接放宽。
 - 监控：只面向提供 Linux `/proc` 的主机（非 Linux → `unsupported_host`，无数据）；磁盘容量/磁盘 I/O/网络速率/温度是
   聚合后的单一标量（不按挂载点、块设备、网卡、传感器分行存储）；温度只识别常见 hwmon 名称（coretemp/k10temp/zenpower/
   cpu_thermal/soc_thermal/cpu-thermal/acpitz 与 nvme/drivetemp）；采样窗口最小 1s，因此每台主机的每次采集至少占用

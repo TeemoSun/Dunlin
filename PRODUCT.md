@@ -26,33 +26,33 @@ Dunlin 是一个轻量、稳定、会话可接回的自托管 Web 终端。它�
 
 - 部署在 NAS 的 Docker 中，本地设置反向代理（Lucky）暴露 HTTPS，也可能通过 Tailscale 直连。
 - 通过 SSH 管理 Linux 主机：密码或私钥、跳板机、SOCKS5/HTTP 出站代理；SFTP 文件管理与主机监控采集复用同一条连接路径。
-- 每 60 秒采集主机指标写入 SQLite，默认保留 1 年；监控界面需要，已有 Demo 设计方向，最终形态待定。
+- 每 60 秒采集主机指标写入 SQLite，默认保留 1 年；监控界面（Host signals：CPU / 内存 / 网络信号图、1h / 24h / 7d、Top 进程与 Now 读数）与读取 API 均已实现。
 - 单管理员登录，TOTP 二次验证，审计日志，活跃登录会话管理；Agent 通过 API Key 调用 Agent API，每个 Key 单独配置权限。
 - 界面需要中文与英文，桌面浏览器为主，移动端适配为应急使用。
 
 ## Capabilities and Constraints
 
-- 本期已确认的完整范围以 `docs/feature-decisions.md` 为准；当前已进入实现阶段：后端基础在实现中，前端已有风格 Demo，正式 React 前端尚未开始。
+- 本期已确认的完整范围以 `docs/feature-decisions.md` 为准；v1 功能已全部实现：后端（认证、主机与 SSH、终端、SFTP、监控、Agent API）、正式 React 前端（含 `/quick` 快速连接）与 Docker/GHCR 分发；真机长时间验收（真实 NAS 与多主机连续采集）尚未执行。
 - 明确不做：多用户与角色、RDP/VNC/Telnet、端口转发、SSH Agent Forwarding、SSH 证书、键盘交互式认证、远端同步/导入导出、命令片段、分屏、全局命令面板、在线文件编辑、主机搜索/收藏、通知中心、PWA、桌面/手机原生 App、插件系统、AI 助手、自动化编排、无障碍专项（屏幕阅读器/高对比度）。
 - 技术约束：SQLite；全部配置为环境变量；单二进制；Docker 仅 linux/amd64；不做子路径部署；默认跟随系统主题；不使用 WebGL 渲染器。
 - 会话行为：不自动回收会话，只通过会话列表手动清理；关闭标签时由用户选择挂起或结束 SSH；服务重启后不恢复会话。
 - 安全约束：加密主密钥来自环境变量，不能随 SQLite 文件一起泄露；凭据明文不下发前端或 API；登录失败锁定与自动封禁必须可恢复。
 - 文件传输：仅单文件下载支持断点续传；多文件打包为流式 zip，不支持续传。
 - 依赖与许可证：项目采用 MIT；不得复制 Sshwifty（AGPL-3.0）或 Nexus Terminal（GPL-3.0）的代码与素材。
-- 尚未决定：正式品牌资产与 Logo、监控页面的最终稿、监控指标的分维度口径与 Top 进程 N 值（建议 5）、API Key 权限矩阵细节、加密主密钥备份/轮换流程。
+- 已定但未做：正式品牌资产与 Logo（当前只有方向性的品牌标记与自托管字体）；监控指标仍为单一聚合标量（不按挂载点/网卡/传感器分行），Top N 默认 5、可配置；加密主密钥不支持轮换（备份要求已写入部署文档）。API Key 权限矩阵按 7 项独立权限实现（见 `backend/API.md` 5E）。
 
 ## Brand Commitments
 
 - 项目名：Dunlin。
 - 许可证：MIT。
-- 视觉方向已确认为 **Tideline**（潮位站 / 现场记录，见 `design/demo`）；目前没有正式 Logo、口号或品牌素材，Demo 中的标记与字体仍属方向草案。
+- 视觉方向已确认为 **Tideline**（潮位站 / 现场记录，见 `design/demo` 与 `DESIGN.md`）；正式前端已按此实现。目前没有正式 Logo 与口号，品牌标记（`BrandMark` / `mark.svg`）与字体仍沿用该方向。
 - 用户明确认为 Nexus Terminal 的页面审美不佳；新设计不沿用它的界面观感。
 
 ## Evidence on Hand
 
 - 需求与决策文档：`docs/feature-candidates.md`、`docs/feature-decisions.md`、`docs/scope-review.md`、`docs/delivery-plan.md`。
-- 前端风格 Demo：`design/demo`（含暗 / 亮主题、终端 / 文件 / 监控视图与 `preview/` 截图）；尚无正式 React 前端实现。
-- 后端基础实现：`backend/`（认证、TOTP、审计、SQLite 等第一阶段已完成；主机 / SSH 等后续阶段进行中）。
+- 前端风格 Demo：`design/demo`（含暗 / 亮主题、终端 / 文件 / 监控视图与 `preview/` 截图）；正式 React 实现在 `frontend/`，已覆盖认证、主机、终端、快速连接、SFTP、监控、API Key、审计与设置。
+- 后端实现：`backend/`（认证 / TOTP / 审计 / SQLite、主机与 SSH、终端保活、SFTP、监控采集、Agent API 均已完成，自动化测试与基准见 `backend/README.md`）。
 - 尚无生产运行数据、正式 Logo 或品牌素材。
 - 没有可引用的客户、业绩、基准数据或外部证言；界面演示中的数据必须标为合成示例。
 

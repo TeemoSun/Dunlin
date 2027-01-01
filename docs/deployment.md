@@ -3,7 +3,7 @@
 本文说明 Docker 镜像、GitHub Actions 构建、Docker Compose 示例、反向代理、健康检查与备份。
 镜像包含 Go 后端与**内嵌的 React 前端**：同一个二进制、同一来源（`https://<你的域名>/`）提供界面与
 `/api/v1/...`；镜像构建阶段用 Node 24 从当前 `frontend/` 源码真实构建前端并嵌入，运行阶段没有 Node。
-前端仍在分阶段交付，部分页面可能显示占位视图（见 [frontend/README.md](../frontend/README.md)）。
+前端页面（认证、主机、终端、快速连接、Files、Monitor、API Key、审计、设置）已全部实现（见 [frontend/README.md](../frontend/README.md)）。
 
 所有配置都通过 `DUNLIN_*` 环境变量注入；程序**不读取**任何配置文件。完整变量表见
 [backend/README.md](../backend/README.md)，接口约定见 [backend/API.md](../backend/API.md)。
@@ -407,5 +407,5 @@ make compose-check  # 用随机测试密钥校验 docker-compose.yml（不启动
 - 仅支持 `linux/amd64`；不支持子路径部署。没有内置 TLS、Prometheus 指标、管理 CLI、配置文件读取或
   加密密钥轮换。
 - 镜像不自动生成密钥；所有配置均由环境变量注入。
-- 前端仍在分阶段交付：终端、SFTP、监控与部分管理页面可能显示占位视图；这不影响本镜像的构建与静态
-  服务范围。
+- 前端功能已全部实现；已知限制见 [frontend/README.md](../frontend/README.md) 与
+  [backend/README.md](../backend/README.md) 的“已知限制”章节。

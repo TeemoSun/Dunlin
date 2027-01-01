@@ -1,23 +1,23 @@
-# Dunlin frontend — Phase 1, management, terminal, files and monitor
+# Dunlin frontend
 
 React + TypeScript + Vite implementation of the **Tideline** design system for
 Dunlin: a self-hosted web terminal whose SSH sessions live on the server, not in
 the browser tab.
 
-Phase 1 delivered the application skeleton: design tokens and base components,
+The first phase delivered the application skeleton: design tokens and base components,
 a typed API client with CSRF handling, the full authentication lifecycle, the
 app shell with the real host list, bilingual copy, three-way theme preference,
 responsive layout, and tests.
 
-The management-page phase replaced the four control-page placeholders with
-real, API-backed features: **Servers** (host CRUD, groups, write-only
+The management pages replaced the four control-page placeholders with real,
+API-backed features: **Servers** (host CRUD, groups, write-only
 credentials, jump hosts, proxies, connection tests, host-key confirmation and
 recovery), **API keys** (one-time secrets, per-key permissions, revocation),
 **Audit log** (server-side filters, cursor paging, event detail), and
 **Settings** (password change, TOTP enrollment with QR and one-time recovery
 codes, active sessions, account facts).
 
-**Phase 2A adds the real terminal workspace** at `/hosts/:id/terminal`: xterm.js
+**The terminal workspace** at `/hosts/:id/terminal` adds: xterm.js
 rendering, the session REST API, the terminal WebSocket protocol (replay, VT
 snapshot, live output, heartbeat, resize, close-tab handshake), automatic
 reattach and backoff reconnect, multi-session tabs with status/unread marks,
@@ -173,7 +173,7 @@ The remembered post-login target is kept in memory only and consumed once
   hosts”), the latency/status indicator when a probe exists, language, and theme
   controls.
 - Host refresh is by navigation; the host data is fetched once per session and
-  re-fetched on retry. There is no polling in this phase.
+  re-fetched on retry. There is no polling; host data is fetched once per session.
 - The empty host list is a real empty state pointing at `/servers`; errors show
   a retry action.
 - Mobile drawer: menu button with `aria-expanded`/`aria-controls`, backdrop and
@@ -181,12 +181,12 @@ The remembered post-login target is kept in memory only and consumed once
   button on close, Tab cycling inside the open drawer, and the drawer closes
   when the viewport widens past 980px.
 
-### Pages in this phase
+### Pages and routes
 
 | Route | Status |
 | --- | --- |
 | `/login`, `/setup`, `/totp` | Implemented: full authentication flows on the real API |
-| `/hosts/:id/terminal` | Implemented: real terminal workspace (Phase 2A) — see below |
+| `/hosts/:id/terminal` | Implemented: terminal workspace — see below |
 | `/hosts/:id/files` | Implemented: browse, select, F4 operations, upload, download/resume, zip, client-driven transfer queue, previews, host-key error guidance (see Files section) |
 | `/servers` | Implemented: host list with groups/status/latency, create/edit/delete, groups dialog, write-only credentials, jump host/proxy, env vars, connection test, host-key trust and mismatch handling, Forget host key |
 | `/keys` | Implemented: list, create with one-time secret dialog, edit name/permissions, revoke; revoked keys stay listed read-only |
@@ -199,7 +199,7 @@ The remembered post-login target is kept in memory only and consumed once
 `/` opens the first host workspace when hosts exist (sorted by `sort_order`,
 `id`); otherwise it shows the empty-host state.
 
-## Management pages (this phase)
+## Management pages
 
 All four control pages talk to the real API documented in
 [`../backend/API.md`](../backend/API.md). Field names and request shapes come from
@@ -322,7 +322,7 @@ the API; nothing is invented by the UI.
   changes); `HostsProvider` gained `setHosts`/`setGroups` for immediate list
   updates after mutations, and `reload()` for a consistent refresh.
 
-## Terminal workspace (Phase 2A)
+## Terminal workspace
 
 ### What is implemented
 
@@ -476,19 +476,23 @@ Consequences for the lead / embed phase:
   WebSocket whose Origin is not the deployment origin. This is development-only;
   production is same-origin.
 
-### Known limits and not done (Phase 2A)
+### Known limits (terminal workspace)
 
 - **Search highlighting** uses the search addon's decorations, which rely on
   xterm's proposed `registerDecoration` API — hence `allowProposedApi: true` for
   the terminal instance. No other proposed API or renderer is used. Without it
   the addon reports no match count. This is a deliberate, documented trade-off;
   if a future xterm makes decorations stable, remove the flag.
-- **C3 partial**: tabs are not draggable, not reorderable and have no context
-  menu; rename is in the Sessions drawer (not on the tab). Dividers: multi-tab
-  works, grouping does not.
-- **C27 partial**: pinch-zoom, long-press selection and touch-safety research
-  were not implemented; the mobile key bar and safe-area padding are.
-- **C13 partial**: scrollback is fixed at 5000 client-side and not
+  - **C3** is implemented in the follow-up polish phase: tabs can be dragged,
+    reordered, renamed (double-click / F2 / context menu) and grouped; group
+    management, collapse/expand and right-click menus are available. Tab order
+    and grouping remain client-side only (not persisted).
+  - **C27** is implemented in the follow-up polish phase: pinch-to-zoom adjusts
+    the terminal font size (9–20px, pointerType-filtered), long-press selects a
+    word and opens the Copy / Select all / Paste / Cancel bar, and mobile
+    safe-area padding is applied. These gestures are verified by jsdom tests,
+    not on real touch hardware.
+- **C13**: scrollback is fixed at 5000 client-side and not
   user-configurable (server uses `DUNLIN_TERMINAL_SCROLLBACK_LINES`).
 - **C11**: the terminal ink stays dark in both themes (per DESIGN.md); there is
   no per-terminal light palette or built-in theme picker beyond that.
@@ -502,7 +506,7 @@ Consequences for the lead / embed phase:
 - Ended sessions are not auto-opened as tabs; an ended tab stays until you
   close it, with a "Session ended" banner.
 - No screen-reader optimisation beyond xterm's own accessibility manager
-  (accessibility is out of scope this phase).
+  (accessibility is out of scope).
 - The `tab` key bar button sends a plain TAB (the terminal's own key handling
   handles Shift+Tab); Ctrl arming applies to the next typed key or the next key
   bar key where mapped.
@@ -544,7 +548,7 @@ a button on the no-host empty state.
   confirms the new key. If the record cannot be found, the existing Servers
   recovery path applies.
 - **Workspace**: the tab bar, xterm pane, close dialog, shortcuts, Sessions
-  drawer and reconnect/rejoin banners are the same components as Phase 2A.
+  drawer and reconnect/rejoin banners are the same components as the terminal workspace.
   Sessions created later elsewhere can be opened from the drawer; selecting a
   saved-host session from the quick workspace navigates to that host. Reloading
   `/quick` restores the live quick sessions only (not saved-host sessions).
@@ -569,7 +573,7 @@ and confirm the tab comes back with `Session rejoined` and the scrollback. To
 test the close dialog: close the tab and choose Suspend (session appears as
 Suspended in the drawer; Restore brings it back) or End.
 
-## Files (SFTP) view (this phase)
+## Files (SFTP) view
 
 `/hosts/:id/files` is the real SFTP workbench, against the API in
 [`../backend/API.md`](../backend/API.md) §5C. Components live in
@@ -742,7 +746,7 @@ the line, and an empty range says so instead of drawing a zero line.
   (61 / 289 / 337 aligned buckets worst case).
 - The Top processes panel uses `latest.processes`; it makes **no** separate
   `/processes` request. Process history and per-process detail are not fetched
-  (the API exposes them, the UI does not use them in this phase).
+  (the API exposes the process list, but the UI shows only the latest Top list).
 - All values come from the response. The header's `Sampled every 60s` and
   `default retention 1 year` are labelled **defaults** (their `title` names
   `DUNLIN_MONITORING_INTERVAL` / `DUNLIN_MONITORING_RETENTION`); the UI does not
@@ -883,7 +887,7 @@ The frontend is built to fit it:
   `img-src 'self' data:`).
 - No external network access at runtime.
 
-Note for Phase 2: the Go server's CSP allows `img-src 'self' data: blob:`; the
+Note: the Go server's CSP allows `img-src 'self' data: blob:`; the
 frontend currently needs only `self` and one `data:` background. The stylesheet
 uses a `data:image/svg+xml` URL for the select caret; if the CSP is tightened
 later, replace it with a CSS mask/border caret rather than adding a CDN.
@@ -1065,17 +1069,24 @@ backend is required. Covered:
 
 ## Current scope and limitations
 
-Implemented: scaffold, design system and base components, API client, auth
-lifecycle (setup / login / MFA / logout / session restore / guards), app shell
-with real host list, three-way theme, bilingual copy, responsive shell, the
-four management pages above (Servers, API keys, Audit log, Settings security),
-and the Files (SFTP) view above, with tests and this README.
-with real host list, three-way theme, bilingual copy, responsive shell, and the
-four management pages above (Servers, API keys, Audit log, Settings security)
-plus the API-backed Monitor view and the `/quick` quick-connect workspace, with
-tests and this README.
+Implemented (all wired to the real API unless stated): scaffold, design system
+and base components, API client, auth lifecycle (setup / login / MFA / logout /
+session restore / guards), app shell with real host list, three-way theme,
+bilingual copy, responsive shell, Servers (CRUD, groups, color/icon, write-only
+credentials, jump hosts, proxies, connection tests, host-key trust and
+mismatch recovery), API keys (one-time secrets, per-key permissions,
+revocation), Audit log, Settings (password, TOTP and recovery codes, active
+sessions, theme/language), the terminal workspace (xterm.js, server-held
+sessions, reattach, tabs/groups/drag/rename/context menu, search, copy/paste,
+mobile key bar, pinch-zoom and long-press selection, shortcut help), the
+`/quick` quick-connect workspace (A15, one-off sessions, host-key trust/retry,
+mismatch recovery), Files (SFTP browse, F4 operations, upload, resumable
+single-file download, streaming zip, previews, transfer queue), and Monitor
+(real CPU / memory / network signals, 1h / 24h / 7d, Top processes, Now
+readings, collection state and failure hints), with 337 Vitest tests and this
+README.
 
-Known limitations / not implemented in this phase:
+Known limitations (remaining, intentional or not implemented):
 
 - **Quick connect test without saving** (`POST /ssh/test`) still has no UI of
   its own; `/quick` opens terminal sessions via `POST /terminal/sessions/quick`
@@ -1084,12 +1095,12 @@ Known limitations / not implemented in this phase:
 - **Server list drag-to-reorder** is not implemented; ordering uses the API's
   `sort_order` (editable per host and per group in the forms). The list itself
   is not draggable.
-- **Host color/icon** are preserved on save but not editable in the form (the
-  demo's color/icon swatches are not part of this phase); notes and sort_order
-  are editable. The API accepts color/icon as free-form strings.
+- Host color/icon are editable in the Servers form from preset swatches/icons,
+  and unknown custom values are preserved on edit. The API still accepts
+  color/icon as free-form strings.
 - **Audit time-range filters** (`since`/`until`) are supported by the API and
   the endpoint wrapper, but the UI only exposes action and outcome; no date
-  picker in this phase.
+  picker.
 - **Audit action filter** is a fixed list of known API §6 actions; an action
   not on the list cannot be selected (unknown actions still render if returned).
 - **TOTP recovery-code count**: `/auth/me` does not expose remaining recovery
@@ -1097,8 +1108,8 @@ Known limitations / not implemented in this phase:
   remaining count (unlike the static demo).
 - Revoking the **current** session is not offered in Settings (sign-out is the
   explicit way out), matching the API's “current clears the cookie” behavior.
-- **Monitor** is implemented; see the Monitor section for its limits (no tooltip/zoom, no process history, collection cannot be triggered from the UI).
-  labelled placeholders from the previous phase.
+- **Monitor** is implemented; see the Monitor section for its limits (no
+  tooltip/zoom, no process history, collection cannot be triggered from the UI).
 - **Files view limits**: the transfer queue is in-memory only (refresh or
   leaving the view aborts active transfers; the server keeps no transfer
   state); uploads have no resume; multi-file zips cannot resume; single-file
@@ -1114,15 +1125,13 @@ Known limitations / not implemented in this phase:
 - **Preview**: binary files are not previewed; HTML/SVG are text only; PDF
   preview uses an iframe whose response carries the sandbox CSP. No file
   content is cached.
-- The **session drawer / terminal tabs**, Terminal and Files views are still
-  labelled placeholders from the previous phase.
-- **Monitor limits in this phase**: there is no way to trigger a collection
-  from the UI (collection is server-scheduled; the UI only reports status);
-  Top processes are a snapshot only — no process history, per-process detail
-  or jump to a process; history is returned as server buckets, not individual
-  samples; the header's interval and retention lines are labelled defaults
-  rather than read from the running configuration; charts have no tooltip,
-  zoom or crosshair; and all times are shown in the browser's local timezone.
+- **Monitor limits**: there is no way to trigger a collection from the UI
+  (collection is server-scheduled; the UI only reports status); Top processes
+  are a snapshot only — no process history, per-process detail or jump to a
+  process; history is returned as server buckets, not individual samples; the
+  header's interval and retention lines are labelled defaults rather than read
+  from the running configuration; charts have no tooltip, zoom or crosshair;
+  and all times are shown in the browser's local timezone.
 - Accessibility is baseline (labels, focus, dialog Escape/trap/restore), not a
   dedicated audit; PWA/native/WebGL/custom themes/additional languages remain
   out of scope.
@@ -1146,7 +1155,7 @@ sessions keep running. No shadows, no glow, no overflow at 390px, the rail
 stays dark in light mode, and the notched ring/fonts render from the local
 files. Mobile Servers horizontal-scrolls its table by design.
 
-### Management-page check (this phase)
+### Management-page check
 
 Against the real backend (temporary port 18089, temporary data directory,
 random `DUNLIN_ENCRYPTION_KEY`) through the Vite dev server, driven with
@@ -1176,7 +1185,7 @@ note; ordered mobile dialog actions Cancel-first; surfaced “Never used” and
 Screenshots were for inspection only and are not committed. `impeccable detect`
 over `frontend/src` reported 0 findings.
 
-### Files view check (this phase)
+### Files view check
 
 Against the real backend (temporary port 18093, temporary data directory,
 random `DUNLIN_ENCRYPTION_KEY`) plus a temporary user-mode `sshd` on localhost
@@ -1201,7 +1210,7 @@ Chinese:
   removed afterwards; screenshots were for inspection only and are not
   committed. `impeccable detect` over `frontend/src` reported 0 findings.
 
-### Monitor check (this phase)
+### Monitor check
 
 Against a real backend (temporary port 18093, temporary data directory, random
 `DUNLIN_ENCRYPTION_KEY`) through the Vite dev server at port 5193, driven with
@@ -1411,11 +1420,13 @@ stylesheets stay untouched.
   show their existing quiet loading text (not a skeleton); Auth flows are
   unchanged; the sidebar host list keeps its text loading row.
 
-### Tests and verification for this phase
+### Tests and verification
 
 - `npm run typecheck`, `npm run build` and `npm test` were run in the
-  worktree. The suite is **21 files / 324 tests** (the pre-existing 20 files /
-  295 tests plus new tests below), all passing; the production build emits
+  worktree. The suite at that phase was **21 files / 324 tests** (the
+  pre-existing 20 files / 295 tests plus new tests below), all passing; the
+  current suite is **21 files / 337 tests** after the quick-connect and
+  host-switch work. The production build emits
   the same single JS/CSS bundle pair (bundle-size warning unchanged from the
   terminal phase).
 - New tests: `src/terminal/tabModel.test.ts` (ordering, groups, validation,
@@ -1433,7 +1444,7 @@ stylesheets stay untouched.
   the drop-side test constructs the event manually. The pre-existing
   `servers.test.tsx` "keeps the draft" test failed once during a full
   parallel run under memory pressure and passed on every re-run (including a
-  full-suite re-run); it is unrelated to this phase's files.
+  full-suite re-run); it is unrelated to the new files.
 
 ### Known limits
 
@@ -1475,11 +1486,11 @@ MIT; no Sshwifty/Nexus Terminal code or assets were used.
   or run `npm rebuild esbuild`.
 - Host probers populate `last_probe` only after a connection test; newly
   created hosts show “—” latency and an unknown status dot. There is no
-  auto-refresh in this phase.
+  auto-refresh.
 - The `theme-init.js` script sets `data-theme` and `lang` before React mounts;
   React then takes over and keeps them in sync with the stored preferences.
 - Management pages use the API's `sort_order` rather than drag-and-drop for
   host/group ordering.
 - `host_key_unverified` / `host_key_mismatch` are also rendered from the
-  Servers form's Test action (no separate full-screen route in this phase);
+  Servers form's Test action (no separate full-screen route);
   the same dialog covers both the first-connection and changed-key cases.

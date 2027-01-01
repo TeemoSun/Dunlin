@@ -2098,15 +2098,14 @@ curl -s -H "Authorization: Bearer $METRICS_KEY" "$BASE/api/v1/agent/hosts/$HOST/
 curl -s -H "Authorization: Bearer $METRICS_KEY" "$BASE/api/v1/agent/hosts/$HOST/monitoring/processes"
 ```
 
-## 8. 尚未实现的接口（规划中，勿依赖）
+## 8. 不在本期范围或尚未实现的接口
 
-- 前端静态资源嵌入已实现（见 5.0 与 `backend/README.md`）；前端页面的后续阶段（终端、SFTP 传输队列、监控图表、
-  主机/API Key/审计管理等视图）仍在并行交付，**不属于 API 范围**；本文档仅覆盖 HTTP 接口。
-- SFTP 文件接口与主机监控采集/查询已实现（Web API 5C/5D 与 Agent API 5E.9/5E.10）；SFTP 传输队列的 UI/前端部分、
-  监控采集的 UI 属于前端任务；
+- 前端静态资源嵌入与正式前端页面均已实现（见 5.0 与 `backend/README.md` / `frontend/README.md`）；前端不属于
+  HTTP API 范围，本文档仅覆盖接口。
 - API Key 过期/轮换、Rate limit、按主机限定作用域（未批准）；
-- 审计导出/保留清理、日志轮转；
-- 后台定时主机状态探测（当前仅按需 `POST /hosts/{id}/test`）；
-- 版本信息、Prometheus 指标、CLI 等（需求中明确不做或属于后续阶段）。
+- 审计导出/保留清理（审计日志本身已实现；保留期/清理未实现）；
+- 后台定时主机状态探测（当前仅按需 `POST /hosts/{id}/test`，见已知限制）；
+- 版本信息、Prometheus 指标、CLI 等（需求中明确不做）；
+- 子路径部署、WebAuthn、SSH keyboard-interactive、端口转发等按 `docs/feature-decisions.md` 明确不做。
 
 后续新增接口会补充到本文档，并保持 `/api/v1` 前缀与错误格式一致。
