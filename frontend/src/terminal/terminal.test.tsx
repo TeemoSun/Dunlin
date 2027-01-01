@@ -457,6 +457,36 @@ describe('terminal workspace: empty state and creation', () => {
   });
 });
 
+describe('host switching', () => {
+  it('resets the workspace when the rail selects another host', async () => {
+    const host2 = makeHost({ id: 2, name: 'shore', address: 'shore.lan', username: 'deploy' });
+    const s1 = makeTerminalSession({ id: 'atlas-1', title: 'atlas-shell', host_id: 1, host_name: 'atlas' });
+    const s2 = makeTerminalSession({
+      id: 'shore-1',
+      title: 'shore-shell',
+      host_id: 2,
+      host_name: 'shore',
+      address: 'shore.lan',
+      username: 'deploy',
+    });
+    mockApi({
+      'GET /api/v1/auth/status': () => requests.status(true),
+      'GET /api/v1/auth/me': () => requests.me(),
+      'GET /api/v1/hosts': () => requests.hosts([makeHost(), host2]),
+      'GET /api/v1/host-groups': () => requests.groups([makeGroup()]),
+      'GET /api/v1/terminal/sessions': () => requests.terminalSessions([s1, s2]),
+    });
+    const { user } = renderApp('/hosts/1');
+    await screen.findByRole('heading', { name: 'atlas' });
+    await screen.findByRole('tab', { name: /atlas-shell/ });
+    const rail = screen.getByRole('complementary', { name: 'Hosts' });
+    await user.click(rail.querySelector('a[href="/hosts/2"]')!);
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'shore' })).toBeInTheDocument());
+    await screen.findByRole('tab', { name: /shore-shell/ });
+    expect(screen.queryByRole('tab', { name: /atlas-shell/ })).not.toBeInTheDocument();
+  });
+});
+
 describe('terminal creation failures', () => {
   const cases: Array<{
     code: string;

@@ -91,7 +91,9 @@ export function HostWorkspacePage({ hostId, view }: HostWorkspacePageProps) {
       }
     >
       {view === 'terminal' ? (
-        <TerminalWorkspace host={host} hosts={hosts} />
+        // Keyed by host: selecting another host in the rail must detach this
+        // host's panes, reset its tabs and attach the new host's sessions.
+        <TerminalWorkspace key={host.id} host={host} hosts={hosts} />
       ) : view === 'files' ? (
         <FilesWorkspace host={host} />
       ) : (
