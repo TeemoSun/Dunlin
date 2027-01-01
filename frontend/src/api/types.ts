@@ -164,6 +164,10 @@ export interface TrustHostKeyResponse {
   known_host: HostKey;
 }
 
+export interface KnownHostListResponse {
+  known_hosts: HostKey[];
+}
+
 export type ApiKeyPermission =
   | 'hosts'
   | 'sessions'
@@ -289,6 +293,8 @@ export interface TerminalSession {
   updated_at: string;
   attached_at: string | null;
   ended_at: string | null;
+  /** True only for quick-connect sessions (no saved host). */
+  quick?: boolean;
 }
 
 export interface TerminalSessionListResponse {
@@ -298,6 +304,30 @@ export interface TerminalSessionListResponse {
 export interface CreateTerminalSessionInput {
   host_id: number;
   title?: string;
+  cols?: number;
+  rows?: number;
+}
+
+/**
+ * Quick connect (unsaved target) terminal session. Mirrors `hosts.QuickInput`
+ * plus the session options; credentials are sent once and never stored.
+ */
+export interface QuickConnectInput {
+  address: string;
+  port: number;
+  username: string;
+  auth_type: 'password' | 'private_key';
+  password?: string;
+  private_key?: string;
+  passphrase?: string;
+  jump_host_id?: number | null;
+  proxy_type?: 'none' | 'socks5' | 'http';
+  proxy_host?: string;
+  proxy_port?: number;
+  proxy_username?: string;
+  proxy_password?: string;
+  title?: string;
+  term?: string;
   cols?: number;
   rows?: number;
 }

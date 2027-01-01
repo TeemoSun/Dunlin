@@ -17,6 +17,7 @@ import type {
   HostGroupListResponse,
   HostInput,
   HostListResponse,
+  KnownHostListResponse,
   LoginResponse,
   SftpDeleteResult,
   SftpEntry,
@@ -31,6 +32,7 @@ import type {
   TrustHostKeyInput,
   TrustHostKeyResponse,
   CreateTerminalSessionInput,
+  QuickConnectInput,
   TerminalSession,
   TerminalSessionListResponse,
   TerminalSessionState,
@@ -140,6 +142,10 @@ export function deleteKnownHost(id: number): Promise<void> {
   return apiRequest<void>(`/known-hosts/${id}`, { method: 'DELETE' });
 }
 
+export function listKnownHosts(): Promise<KnownHostListResponse> {
+  return apiRequest<KnownHostListResponse>('/known-hosts');
+}
+
 export function createHostGroup(input: HostGroupInput): Promise<HostGroup> {
   return apiRequest<HostGroup>('/host-groups', { method: 'POST', body: input });
 }
@@ -237,6 +243,13 @@ export function listTerminalSessions(state?: TerminalSessionState): Promise<Term
 
 export function createTerminalSession(input: CreateTerminalSessionInput): Promise<TerminalSession> {
   return apiRequest<TerminalSession>('/terminal/sessions', { method: 'POST', body: input });
+}
+
+export function createQuickTerminalSession(input: QuickConnectInput): Promise<TerminalSession> {
+  return apiRequest<TerminalSession>('/terminal/sessions/quick', {
+    method: 'POST',
+    body: input,
+  });
 }
 
 export function getTerminalSession(id: string): Promise<TerminalSession> {

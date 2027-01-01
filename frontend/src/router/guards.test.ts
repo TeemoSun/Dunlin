@@ -84,6 +84,8 @@ describe('matchRoute', () => {
     expect(matchRoute('/keys?x=1')).toEqual({ name: 'keys' });
     expect(matchRoute('/audit')).toEqual({ name: 'audit' });
     expect(matchRoute('/settings')).toEqual({ name: 'settings' });
+    expect(matchRoute('/quick')).toEqual({ name: 'quick' });
+    expect(matchRoute('/quick/')).toEqual({ name: 'quick' });
     expect(matchRoute('/hosts/12')).toEqual({ name: 'host', hostId: '12', view: 'terminal' });
     expect(matchRoute('/hosts/12/files')).toEqual({ name: 'host', hostId: '12', view: 'files' });
     expect(matchRoute('/hosts/12/monitor')).toEqual({

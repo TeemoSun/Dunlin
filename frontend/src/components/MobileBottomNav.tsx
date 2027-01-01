@@ -38,6 +38,16 @@ export function MobileBottomNav({ activeControl, activeHostId, view, hostCount }
 
   return (
     <nav className="polish-bottom-nav" aria-label={t('bottomNav.label')}>
+      {!hasHost ? (
+        <Link
+          to="/quick"
+          className="polish-bottom-link"
+          aria-current={isControl('quick') ? 'page' : undefined}
+        >
+          <Icon name="plug" />
+          <span>{t('rail.quick')}</span>
+        </Link>
+      ) : null}
       <Link
         to="/servers"
         className="polish-bottom-link"

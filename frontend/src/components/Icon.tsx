@@ -188,6 +188,14 @@ const ICON_PATHS = {
     </>
   ),
   'corner-up-left': <path d="M9 6 4.5 10.5 9 15M4.5 10.5H14a5 5 0 0 1 5 5V19" />,
+  // Quick connect (A15): a plug, matching the 1.7px stroke of the set.
+  plug: (
+    <>
+      <path d="M9 3.8v4.4M15 3.8v4.4" />
+      <path d="M6.2 8.2h11.6v3.1a5.8 5.8 0 0 1-11.6 0Z" />
+      <path d="M12 17.1v3.2" />
+    </>
+  ),
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

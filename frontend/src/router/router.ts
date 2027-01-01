@@ -59,6 +59,7 @@ export type Route =
   | { name: 'keys' }
   | { name: 'audit' }
   | { name: 'settings' }
+  | { name: 'quick' }
   | { name: 'host'; hostId: string; view: 'terminal' | 'files' | 'monitor' }
   | { name: 'not-found' };
 
@@ -81,6 +82,8 @@ export function matchRoute(rawPath: string): Route {
       return { name: 'audit' };
     case '/settings':
       return { name: 'settings' };
+    case '/quick':
+      return { name: 'quick' };
     default:
       break;
   }

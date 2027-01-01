@@ -153,6 +153,7 @@ export const en = {
   'rail.servers': 'Servers',
   'rail.keys': 'API keys',
   'rail.audit': 'Audit log',
+  'rail.quick': 'Quick connect',
   'rail.settings': 'Settings',
   'rail.account.role': 'admin',
   'rail.foot': 'Self-hosted · single admin',
@@ -177,6 +178,60 @@ export const en = {
   'pages.audit.subtitle': 'Sign-ins, host changes, sessions and API activity',
   'pages.settings.title': 'Settings',
   'pages.settings.subtitle': 'Security, sessions and appearance',
+  'pages.quick.title': 'Quick connect',
+  'pages.quick.subtitle': 'One-off SSH sessions that are not saved',
+
+  'quick.form.title': 'Quick connect',
+  'quick.form.lede':
+    'Open an SSH shell without saving a host. The address and credentials are used for this connection only and are never stored.',
+  'quick.form.tabTitle': 'Tab name (optional)',
+  'quick.form.credentialHint': 'Sent once for this connection and discarded when the dialog closes.',
+  'quick.form.note':
+    'Nothing on this form is saved. The running session keeps only its address, port, username and title on the server; its credentials are gone once connected.',
+  'quick.action.connect': 'Connect',
+  'quick.action.connecting': 'Connecting…',
+  'quick.action.new': 'New connection',
+  'quick.validation.title': 'Use 1–100 characters without control characters.',
+  'quick.validation.password': 'Enter the SSH password.',
+  'quick.validation.privateKey': 'Enter the private key.',
+  'quick.empty.title': 'No quick connections',
+  'quick.empty.text':
+    'Connect to an SSH host without saving it. Quick sessions stay on the Dunlin server until you end them and appear in Sessions like saved-host sessions.',
+  'quick.empty.note':
+    'Closing the browser tab does not end the session. A service restart ends it and it cannot be restored.',
+
+  'quick.error.auth_failed.title': 'Authentication failed',
+  'quick.error.auth_failed.text':
+    'The SSH server rejected the username or credentials. Check them and try again.',
+  'quick.error.connection_failed.title': 'Could not reach the host',
+  'quick.error.connection_failed.text':
+    'Check the address, port, network, jump host or proxy, then try again.',
+  'quick.error.private_key_invalid.title': 'Private key not accepted',
+  'quick.error.private_key_invalid.text':
+    'The private key could not be parsed or the passphrase is wrong. Correct it and try again.',
+  'quick.error.private_key_passphrase_required.title': 'Private key needs a passphrase',
+  'quick.error.private_key_passphrase_required.text':
+    'This private key is encrypted. Enter its passphrase and try again.',
+  'quick.error.credential_unreadable.title': 'Credential unavailable',
+  'quick.error.credential_unreadable.text':
+    'The saved credential for the jump host or proxy could not be read. Update it in Servers and try again.',
+  'quick.error.credential_missing.title': 'A credential is missing',
+  'quick.error.credential_missing.text':
+    'Enter the password or private key for this connection, or update the jump host credential in Servers.',
+  'quick.error.too_many_sessions.title': 'Too many open sessions',
+  'quick.error.too_many_sessions.text':
+    'Dunlin is holding as many sessions as it allows. End one in Sessions, then try again.',
+  'quick.error.not_found.title': 'The jump host is gone',
+  'quick.error.not_found.text':
+    'The selected jump host is no longer saved. Choose another jump host or connect directly.',
+  'quick.error.server_shutting_down.title': 'Dunlin is shutting down',
+  'quick.error.server_shutting_down.text':
+    'New sessions cannot be opened while the service is stopping. Try again after it restarts.',
+  'quick.error.network_error.title': 'Cannot reach the Dunlin server',
+  'quick.error.network_error.text':
+    'The request did not get an answer. Check that Dunlin is running, then try again.',
+  'quick.error.validation_error.title': 'The connection was rejected',
+  'quick.error.validation_error.text': 'Dunlin did not accept the connection: {message}',
 
   'servers.list.title': 'Hosts',
   'servers.list.meta': '{hosts} hosts · {groups} groups',
@@ -1831,6 +1886,7 @@ export const zh: Record<MessageKey, string> = {
   'rail.servers': '服务器',
   'rail.keys': 'API 密钥',
   'rail.audit': '审计日志',
+  'rail.quick': '快速连接',
   'rail.settings': '设置',
   'rail.account.role': '管理员',
   'rail.foot': '自托管 · 单管理员',
@@ -1855,6 +1911,48 @@ export const zh: Record<MessageKey, string> = {
   'pages.audit.subtitle': '登录、主机变更、会话与 API 活动',
   'pages.settings.title': '设置',
   'pages.settings.subtitle': '安全、会话与外观',
+  'pages.quick.title': '快速连接',
+  'pages.quick.subtitle': '不保存主机的单次 SSH 会话',
+
+  'quick.form.title': '快速连接',
+  'quick.form.lede': '打开一个不保存主机的 SSH shell。地址和凭据只用于本次连接，不会被保存。',
+  'quick.form.tabTitle': '标签名称（可选）',
+  'quick.form.credentialHint': '只用于本次连接，对话框关闭后即丢弃。',
+  'quick.form.note':
+    '此表单中的内容不会被保存。运行中的会话在服务端只保留地址、端口、用户名和标签名；连接建立后凭据即不再保留。',
+  'quick.action.connect': '连接',
+  'quick.action.connecting': '正在连接…',
+  'quick.action.new': '新建连接',
+  'quick.validation.title': '请输入 1–100 个字符，且不含控制字符。',
+  'quick.validation.password': '请输入 SSH 密码。',
+  'quick.validation.privateKey': '请输入私钥。',
+  'quick.empty.title': '还没有快速连接',
+  'quick.empty.text':
+    '连接到一台主机而不保存它。快速会话由 Dunlin 服务端持有，直到你结束它，并与已保存主机的会话一样出现在“会话”列表中。',
+  'quick.empty.note': '关闭浏览器标签不会结束会话。服务重启会结束它，之后不会恢复。',
+
+  'quick.error.auth_failed.title': '认证失败',
+  'quick.error.auth_failed.text': 'SSH 服务器拒绝了用户名或凭据。请检查后重试。',
+  'quick.error.connection_failed.title': '无法连接到主机',
+  'quick.error.connection_failed.text': '请检查地址、端口、网络、跳板机或代理，然后重试。',
+  'quick.error.private_key_invalid.title': '私钥未被接受',
+  'quick.error.private_key_invalid.text': '私钥无法解析或口令错误。请修正后重试。',
+  'quick.error.private_key_passphrase_required.title': '私钥需要口令',
+  'quick.error.private_key_passphrase_required.text': '这个私钥已加密。请输入口令后重试。',
+  'quick.error.credential_unreadable.title': '凭据不可用',
+  'quick.error.credential_unreadable.text': '无法读取跳板机或代理已保存的凭据。请在“服务器”中更新后重试。',
+  'quick.error.credential_missing.title': '缺少凭据',
+  'quick.error.credential_missing.text': '请输入本次连接的密码或私钥，或在“服务器”中更新跳板机凭据。',
+  'quick.error.too_many_sessions.title': '打开的会话过多',
+  'quick.error.too_many_sessions.text': 'Dunlin 持有的会话数已达上限。请在“会话”中结束一个会话后再试。',
+  'quick.error.not_found.title': '跳板机已不存在',
+  'quick.error.not_found.text': '所选跳板机已不再保存。请选择其他跳板机或改为直连。',
+  'quick.error.server_shutting_down.title': 'Dunlin 正在关闭',
+  'quick.error.server_shutting_down.text': '服务正在停止，无法新建会话。请在其重启后再试。',
+  'quick.error.network_error.title': '无法连接 Dunlin 服务',
+  'quick.error.network_error.text': '请求没有得到响应。请确认 Dunlin 正在运行，然后再试。',
+  'quick.error.validation_error.title': '连接请求被拒绝',
+  'quick.error.validation_error.text': 'Dunlin 未接受该连接：{message}',
 
   'servers.list.title': '主机',
   'servers.list.meta': '{hosts} 台主机 · {groups} 个分组',

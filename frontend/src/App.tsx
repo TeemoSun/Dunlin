@@ -8,6 +8,7 @@ import { HomePage } from './pages/HomePage';
 import { HostWorkspacePage } from './pages/HostWorkspacePage';
 import { KeysPage } from './pages/KeysPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { QuickConnectPage } from './pages/QuickConnectPage';
 import { ServersPage } from './pages/ServersPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { LoginPage } from './pages/auth/LoginPage';
@@ -47,6 +48,8 @@ function renderRoute(route: Route): ReactNode {
       return <AuditPage />;
     case 'settings':
       return <SettingsPage />;
+    case 'quick':
+      return <QuickConnectPage />;
     case 'host':
       return <HostWorkspacePage hostId={route.hostId} view={route.view} />;
     case 'not-found':

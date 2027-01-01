@@ -554,6 +554,34 @@
   margin-top: 2px;
 }
 
+/* The quick-connect form is long on a phone. The dialog becomes a fixed-height
+   flex column so the title and actions stay put while only the form scrolls. */
+.quick-dialog {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.quick-dialog .dialog-head,
+.quick-dialog > .dialog-text,
+.quick-dialog > .dialog-actions {
+  flex: none;
+}
+
+.quick-dialog .dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.quick-dialog > .dialog-actions {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
 /* ---------- Host key panels ---------- */
 
 .fingerprint-card {

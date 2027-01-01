@@ -1679,3 +1679,366 @@ describe('terminal touch gestures (C27)', () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// A15 quick connect: no saved host, credentials in memory only.
+// ---------------------------------------------------------------------------
+
+describe('quick connect (A15)', () => {
+  function quickRoutes(
+    sessions = [] as ReturnType<typeof makeTerminalSession>[],
+    overrides: Record<string, (input: RequestInfo | URL, init?: RequestInit) => Response | Promise<Response>> = {},
+  ) {
+    return mockApi({
+      'GET /api/v1/auth/status': () => requests.status(true),
+      'GET /api/v1/auth/me': () => requests.me(),
+      'GET /api/v1/hosts': () => requests.hosts([makeHost()]),
+      'GET /api/v1/host-groups': () => requests.groups([makeGroup()]),
+      'GET /api/v1/terminal/sessions': () => requests.terminalSessions(sessions),
+      ...overrides,
+    });
+  }
+
+
+  async function openQuickDialog() {
+    const { user } = renderApp('/quick');
+    expect(await screen.findByText('No quick connections')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Quick connect' });
+    return { user, dialog };
+  }
+
+  it('renders the /quick page, empty state and rail entry without saved hosts', async () => {
+    quickRoutes([], {
+      'GET /api/v1/hosts': () => requests.hosts([]),
+    });
+    renderApp('/quick');
+    expect(await screen.findByRole('heading', { name: 'Quick connect' })).toBeInTheDocument();
+    expect(await screen.findByText('No quick connections')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New connection' })).toBeInTheDocument();
+    const rail = screen.getByRole('complementary', { name: 'Hosts' });
+    expect(within(rail).getByRole('link', { name: 'Quick connect' })).toHaveAttribute('href', '/quick');
+  });
+
+  it('shows a real empty state with Quick connect and Sessions, and creates a quick session that opens a tab', async () => {
+    const created = makeTerminalSession({
+      id: 'quick-1',
+      title: 'deploy@192.0.2.10:2222',
+      host_id: null,
+      host_name: 'deploy@192.0.2.10:2222',
+      address: '192.0.2.10',
+      port: 2222,
+      username: 'deploy',
+      quick: true,
+    });
+    const { calls } = quickRoutes([], {
+      'POST /api/v1/terminal/sessions/quick': () => jsonResponse(201, created),
+    });
+    const { user } = renderApp('/quick');
+    expect(await screen.findByText('No quick connections')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sessions' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Quick connect' });
+    await user.type(within(dialog).getByLabelText('Host'), '192.0.2.10');
+    await user.clear(within(dialog).getByLabelText('Port'));
+    await user.type(within(dialog).getByLabelText('Port'), '2222');
+    await user.type(within(dialog).getByLabelText('Username'), 'deploy');
+    await user.type(within(dialog).getByLabelText('Password'), 's3cret');
+    await user.click(within(dialog).getByRole('button', { name: 'Connect' }));
+
+    await waitFor(() => expect(jsonRequests(calls, 'POST', '/terminal/sessions/quick')).toHaveLength(1));
+    const post = jsonRequests(calls, 'POST', '/terminal/sessions/quick')[0]!;
+    expect(JSON.parse(post.body ?? '{}')).toEqual({
+      address: '192.0.2.10',
+      port: 2222,
+      username: 'deploy',
+      auth_type: 'password',
+      password: 's3cret',
+      jump_host_id: null,
+      proxy_type: 'none',
+    });
+    expect(post.headers['X-CSRF-Token']).toBe('csrf-token-123');
+    await waitFor(() => expect(sockets()).toHaveLength(1));
+    expect(sockets()[0]!.url).toContain('/sessions/quick-1/ws');
+    expect(await screen.findByRole('tab', { name: /deploy@192\.0\.2\.10:2222/ })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Quick connect' })).not.toBeInTheDocument();
+  });
+
+  it('validates the form before calling the API', async () => {
+    const { calls } = quickRoutes();
+    const { user, dialog } = await openQuickDialog();
+    await user.click(within(dialog).getByRole('button', { name: 'Connect' }));
+    expect(await within(dialog).findByText(/Enter a host name or IP address/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Enter a username without spaces/)).toBeInTheDocument();
+    expect(within(dialog).getByText('Enter the SSH password.')).toBeInTheDocument();
+    expect(calls.some((call) => call.method === 'POST')).toBe(false);
+  });
+
+  it('switches to key auth and sends private key + passphrase, clearing the other credential', async () => {
+    const created = makeTerminalSession({
+      id: 'quick-key',
+      title: 'deploy@host:22',
+      host_id: null,
+      host_name: 'deploy@host:22',
+      address: 'host',
+      username: 'deploy',
+      quick: true,
+    });
+    const { calls } = quickRoutes([], {
+      'POST /api/v1/terminal/sessions/quick': () => jsonResponse(201, created),
+    });
+    const { user, dialog } = await openQuickDialog();
+    await user.type(within(dialog).getByLabelText('Host'), 'host');
+    await user.type(within(dialog).getByLabelText('Username'), 'deploy');
+    await user.type(within(dialog).getByLabelText('Password'), 'will-be-cleared');
+    await user.selectOptions(within(dialog).getByLabelText('Authentication'), 'private_key');
+    expect(within(dialog).queryByLabelText('Password')).not.toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText('Private key'), '-----BEGIN KEY-----');
+    await user.type(within(dialog).getByLabelText(/Passphrase/), 'phrase');
+    await user.click(within(dialog).getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(jsonRequests(calls, 'POST', '/terminal/sessions/quick')).toHaveLength(1));
+    expect(JSON.parse(jsonRequests(calls, 'POST', '/terminal/sessions/quick')[0]!.body!)).toMatchObject({
+      auth_type: 'private_key',
+      private_key: '-----BEGIN KEY-----',
+      passphrase: 'phrase',
+    });
+    expect(JSON.parse(jsonRequests(calls, 'POST', '/terminal/sessions/quick')[0]!.body!)).not.toHaveProperty(
+      'password',
+    );
+  });
+
+  it('jump host and proxy clear each other and the payload carries the proxy fields', async () => {
+    const saved = makeHost({ id: 7, name: 'bastion', address: 'bastion.lan', port: 22 });
+    const created = makeTerminalSession({
+      id: 'quick-proxy',
+      title: 'deploy@192.0.2.10:22',
+      host_id: null,
+      host_name: 'deploy@192.0.2.10:22',
+      address: '192.0.2.10',
+      username: 'deploy',
+      quick: true,
+    });
+    const { calls } = quickRoutes([], {
+      'GET /api/v1/hosts': () => requests.hosts([saved]),
+      'POST /api/v1/terminal/sessions/quick': () => jsonResponse(201, created),
+    });
+    const { user } = renderApp('/quick');
+    await user.click(await screen.findByRole('button', { name: 'Connect' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Quick connect' });
+
+    await user.selectOptions(within(dialog).getByLabelText('Jump host'), '7');
+    await user.selectOptions(within(dialog).getByLabelText('Proxy'), 'socks5');
+    expect(within(dialog).getByLabelText('Jump host')).toHaveValue('');
+    expect(within(dialog).getByLabelText('Proxy port')).toHaveValue('1080');
+
+    await user.selectOptions(within(dialog).getByLabelText('Jump host'), '7');
+    expect(within(dialog).getByLabelText('Proxy')).toHaveValue('none');
+    expect(within(dialog).queryByLabelText('Proxy port')).not.toBeInTheDocument();
+
+    await user.selectOptions(within(dialog).getByLabelText('Proxy'), 'http');
+    await user.type(within(dialog).getByLabelText('Host'), '192.0.2.10');
+    await user.type(within(dialog).getByLabelText('Username'), 'deploy');
+    await user.type(within(dialog).getByLabelText('Password'), 'pw');
+    await user.type(within(dialog).getByLabelText('Proxy host'), 'proxy.lan');
+    await user.clear(within(dialog).getByLabelText('Proxy port'));
+    await user.type(within(dialog).getByLabelText('Proxy port'), '3128');
+    await user.type(within(dialog).getByLabelText(/Proxy username/), 'px');
+    await user.type(within(dialog).getByLabelText('Proxy password'), 'pxpw');
+    await user.click(within(dialog).getByRole('button', { name: 'Connect' }));
+
+    await waitFor(() => expect(jsonRequests(calls, 'POST', '/terminal/sessions/quick')).toHaveLength(1));
+    expect(JSON.parse(jsonRequests(calls, 'POST', '/terminal/sessions/quick')[0]!.body!)).toMatchObject({
+      jump_host_id: null,
+      proxy_type: 'http',
+      proxy_host: 'proxy.lan',
+      proxy_port: 3128,
+      proxy_username: 'px',
+      proxy_password: 'pxpw',
+    });
+  });
+
+  it('confirms an unverified host key, trusts it, retries the same request and opens the session', async () => {
+    let attempts = 0;
+    const created = makeTerminalSession({
+      id: 'quick-trusted',
+      title: 'deploy@192.0.2.10:22',
+      host_id: null,
+      host_name: 'deploy@192.0.2.10:22',
+      address: '192.0.2.10',
+      username: 'deploy',
+      quick: true,
+    });
+    const hostKey = {
+      host_key: '192.0.2.10:22',
+      algorithm: 'ssh-ed25519',
+      fingerprint_sha256: 'SHA256:observed',
+      public_key: 'ssh-ed25519 AAAA',
+      trusted: false,
+    };
+    const { calls } = quickRoutes([], {
+      'POST /api/v1/terminal/sessions/quick': () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return jsonResponse(409, {
+            error: {
+              code: 'host_key_unverified',
+              message: 'SSH host key is not trusted yet',
+              host_key: hostKey,
+              pending_token: 'pending-token-1',
+            },
+          });
+        }
+        return jsonResponse(201, created);
+      },
+      'POST /api/v1/known-hosts/trust': () =>
+        jsonResponse(200, {
+          known_host: {
+            id: 3,
+            host_key: hostKey.host_key,
+            algorithm: hostKey.algorithm,
+            fingerprint_sha256: hostKey.fingerprint_sha256,
+            public_key: hostKey.public_key,
+            created_at: '2026-03-01T12:00:00Z',
+            updated_at: '2026-03-01T12:00:00Z',
+          },
+        }),
+    });
+    const { user } = renderApp('/quick');
+    await user.click(await screen.findByRole('button', { name: 'Connect' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Quick connect' });
+    await user.type(within(dialog).getByLabelText('Host'), '192.0.2.10');
+    await user.type(within(dialog).getByLabelText('Username'), 'deploy');
+    await user.type(within(dialog).getByLabelText('Password'), 'pw');
+    await user.click(within(dialog).getByRole('button', { name: 'Connect' }));
+
+    const keyDialog = await screen.findByRole('dialog', { name: /Confirm 192\.0\.2\.10:22’s host key/ });
+    expect(within(keyDialog).getByText('SHA256:observed')).toBeInTheDocument();
+    await user.click(within(keyDialog).getByRole('button', { name: 'Trust key and connect' }));
+
+    await waitFor(() => expect(attempts).toBe(2));
+    const trust = calls.find((call) => call.url === '/api/v1/known-hosts/trust');
+    expect(JSON.parse(trust!.body!)).toEqual({ token: 'pending-token-1' });
+    // Retried with the exact same input (credentials were kept in memory).
+    const posts = jsonRequests(calls, 'POST', '/terminal/sessions/quick');
+    expect(JSON.parse(posts[1]!.body!)).toEqual(JSON.parse(posts[0]!.body!));
+    await waitFor(() => expect(sockets()).toHaveLength(1));
+    await screen.findByRole('tab', { name: /deploy@192\.0\.2\.10:22/ });
+
+    // The quick error code is shown instead of the generic copy.
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('refuses a changed host key, finds the pinned record and offers Forget host key', async () => {
+    const observed = {
+      host_key: '192.0.2.10:22',
+      algorithm: 'ssh-ed25519',
+      fingerprint_sha256: 'SHA256:new',
+      public_key: 'ssh-ed25519 NEW',
+      trusted: false,
+    };
+    const expected = {
+      ...observed,
+      fingerprint_sha256: 'SHA256:old',
+      public_key: 'ssh-ed25519 OLD',
+      trusted: true,
+    };
+    const { calls } = quickRoutes([], {
+      'POST /api/v1/terminal/sessions/quick': () =>
+        jsonResponse(409, {
+          error: {
+            code: 'host_key_mismatch',
+            message: 'host key changed',
+            host_key: observed,
+            expected,
+          },
+        }),
+      'GET /api/v1/known-hosts': () =>
+        jsonResponse(200, {
+          known_hosts: [
+            {
+              id: 11,
+              ...expected,
+              created_at: '2026-03-01T12:00:00Z',
+              updated_at: '2026-03-01T12:00:00Z',
+            },
+          ],
+        }),
+      'DELETE /api/v1/known-hosts/11': () => new Response(null, { status: 204 }),
+    });
+    const { user } = renderApp('/quick');
+    await user.click(await screen.findByRole('button', { name: 'Connect' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Quick connect' });
+    await user.type(within(dialog).getByLabelText('Host'), '192.0.2.10');
+    await user.type(within(dialog).getByLabelText('Username'), 'deploy');
+    await user.type(within(dialog).getByLabelText('Password'), 'pw');
+    await user.click(within(dialog).getByRole('button', { name: 'Connect' }));
+
+    const keyDialog = await screen.findByRole('dialog', { name: /Host key mismatch for 192\.0\.2\.10:22/ });
+    expect(within(keyDialog).getByText('SHA256:new')).toBeInTheDocument();
+    expect(within(keyDialog).getByText('SHA256:old')).toBeInTheDocument();
+    expect(within(keyDialog).queryByRole('button', { name: 'Trust key and connect' })).not.toBeInTheDocument();
+    const forget = await within(keyDialog).findByRole('button', { name: 'Forget host key' });
+    await user.click(forget);
+    await waitFor(() =>
+      expect(calls.some((call) => call.method === 'DELETE' && call.url === '/api/v1/known-hosts/11')).toBe(true),
+    );
+    expect(await within(keyDialog).findByText('Pinned key removed')).toBeInTheDocument();
+  });
+
+  it('shows a mapped error for too many sessions and keeps the dialog open with the values', async () => {
+    quickRoutes([], {
+      'POST /api/v1/terminal/sessions/quick': () =>
+        jsonResponse(409, {
+          error: { code: 'too_many_sessions', message: 'session limit reached' },
+        }),
+    });
+    const { user, dialog } = await openQuickDialog();
+    await user.type(within(dialog).getByLabelText('Host'), '192.0.2.10');
+    await user.type(within(dialog).getByLabelText('Username'), 'deploy');
+    await user.type(within(dialog).getByLabelText('Password'), 'pw');
+    await user.click(within(dialog).getByRole('button', { name: 'Connect' }));
+    expect(await within(dialog).findByText('Too many open sessions')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Host')).toHaveValue('192.0.2.10');
+  });
+
+  it('lists quick sessions in Sessions from a saved-host workspace and navigates to /quick', async () => {
+    const quick = makeTerminalSession({
+      id: 'quick-9',
+      title: 'deploy@192.0.2.10:22',
+      host_id: null,
+      host_name: 'deploy@192.0.2.10:22',
+      address: '192.0.2.10',
+      username: 'deploy',
+      quick: true,
+    });
+    routes([quick]);
+    const { user } = renderApp('/hosts/1');
+    await screen.findByText('No open sessions on atlas');
+    await user.click(screen.getByRole('button', { name: 'Sessions' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Sessions' });
+    await user.click(within(drawer).getByRole('button', { name: 'deploy@192.0.2.10:22' }));
+    expect(window.location.pathname).toBe('/quick');
+    // The quick page lists and attaches to the live quick session.
+    await waitFor(() => expect(sockets().some((s) => s.url.includes('/sessions/quick-9/ws'))).toBe(true));
+  });
+
+  it('restores quick sessions (not saved-host ones) on /quick and opens quick sessions from the drawer', async () => {
+    const quick = makeTerminalSession({
+      id: 'quick-live',
+      title: 'deploy@192.0.2.10:22',
+      host_id: null,
+      host_name: 'deploy@192.0.2.10:22',
+      address: '192.0.2.10',
+      username: 'deploy',
+      quick: true,
+    });
+    const saved = makeTerminalSession({ id: 'saved-1', title: 'atlas' });
+    quickRoutes([quick, saved]);
+    renderApp('/quick');
+    expect(await screen.findByRole('tab', { name: /deploy@192\.0\.2\.10:22/ })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /atlas/ })).not.toBeInTheDocument();
+    await waitFor(() => expect(sockets()).toHaveLength(1));
+    expect(sockets()[0]!.url).toContain('/sessions/quick-live/ws');
+  });
+});

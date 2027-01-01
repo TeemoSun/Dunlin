@@ -21,6 +21,8 @@ interface DialogProps {
   actions?: ReactNode;
   tone?: 'default' | 'danger';
   size?: 'default' | 'wide';
+  /** Extra class for the dialog panel, for a surface-specific footer/layout. */
+  panelClassName?: string;
 }
 
 const FOCUSABLE =
@@ -40,6 +42,7 @@ export function Dialog({
   actions,
   tone = 'default',
   size = 'default',
+  panelClassName,
 }: DialogProps) {
   const { t } = useI18n();
   const id = useId();
@@ -63,7 +66,11 @@ export function Dialog({
   useEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
-    const first = panel.querySelector<HTMLElement>(FOCUSABLE);
+    // Prefer the control the task starts with; otherwise the first focusable
+    // inside the dialog (so short confirmations stay on their primary action).
+    const first =
+      panel.querySelector<HTMLElement>('[data-autofocus]') ??
+      panel.querySelector<HTMLElement>(FOCUSABLE);
     (first ?? panel).focus();
   }, []);
 
@@ -112,7 +119,12 @@ export function Dialog({
       <div className="dialog-backdrop" aria-hidden="true" onClick={onClose} />
       <div
         ref={panelRef}
-        className={cx('dialog', size === 'wide' && 'dialog-wide', tone === 'danger' && 'is-danger')}
+        className={cx(
+          'dialog',
+          size === 'wide' && 'dialog-wide',
+          tone === 'danger' && 'is-danger',
+          panelClassName,
+        )}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

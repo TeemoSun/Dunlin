@@ -40,9 +40,11 @@ import {
 } from './tabModel';
 import type { ConnectionStatus } from './connection';
 import { Skeleton } from '../components/Skeleton';
+import { QuickConnectDialog } from './QuickConnectDialog';
 
 export interface TerminalWorkspaceProps {
-  host: Host;
+  /** The saved host this workspace belongs to, or null on /quick. */
+  host: Host | null;
   hosts: Host[];
 }
 
@@ -114,16 +116,24 @@ function toCreateError(error: unknown): CreateError {
   return { code: 'unexpected', message: '', status: 0 };
 }
 
-function matchesHost(session: TerminalSession, host: Host): boolean {
+function matchesHost(session: TerminalSession, host: Host | null): boolean {
+  if (host === null) return isQuickSession(session);
+  if (isQuickSession(session)) return false;
   if (session.host_id !== null) return session.host_id === host.id;
   // host_id is null after the host was deleted; fall back to the snapshot.
   return session.host_name === host.name && session.address === host.address;
 }
 
+/** A quick-connect session belongs to no saved host. */
+function isQuickSession(session: TerminalSession): boolean {
+  return session.quick === true;
+}
+
 /**
- * The terminal workspace for one host: session tabs, the xterm panes, the
- * Sessions drawer, the close-tab dialog and the shortcut help. Sessions are
- * server-held; this view lists and attaches to them via REST + WebSocket.
+ * The terminal workspace for one saved host, or for quick-connect sessions when
+ * `host` is null: session tabs, the xterm panes, the Sessions drawer, the
+ * close-tab dialog and the shortcut help. Sessions are server-held; this view
+ * lists and attaches to them via REST + WebSocket.
  */
 export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
   const { t, lang } = useI18n();
@@ -135,6 +145,7 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<CreateError | null>(null);
+  const [quickOpen, setQuickOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [closeTarget, setCloseTarget] = useState<TerminalSession | null>(null);
@@ -283,13 +294,18 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
   );
 
   const createSession = useCallback(async () => {
+    if (hostRef.current === null) {
+      setQuickOpen(true);
+      return;
+    }
     if (creating) return;
+    const currentHost = hostRef.current;
     setCreating(true);
     setCreateError(null);
     try {
       const created = await createTerminalSession({
-        host_id: host.id,
-        title: host.name,
+        host_id: currentHost.id,
+        title: currentHost.name,
       });
       if (!mountedRef.current) return;
       setSessions((previous) => {
@@ -312,7 +328,23 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
     } finally {
       if (mountedRef.current) setCreating(false);
     }
-  }, [creating, host.id, host.name]);
+  }, [creating]);
+
+  /** A quick session created by the form becomes a tab in this workspace. */
+  const adoptQuickSession = useCallback((created: TerminalSession) => {
+    setQuickOpen(false);
+    setSessions((previous) => [created, ...previous.filter((session) => session.id !== created.id)]);
+    const tab: TabState = {
+      sessionId: created.id,
+      restored: false,
+      startedAsRejoin: false,
+      initialAwayMs: null,
+      unread: false,
+    };
+    setTabs((previous) => [...previous.filter((item) => item.sessionId !== created.id), tab]);
+    setActiveId(created.id);
+    setListStatus('ready');
+  }, []);
 
   const selectTab = useCallback((sessionId: string) => {
     setActiveId(sessionId);
@@ -334,11 +366,59 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
         return;
       }
       const session = sessionsRef.current.find((item) => item.id === sessionId);
-      if (session && session.host_id !== null && session.host_id !== hostRef.current.id) {
+      if (!session) return;
+      const currentHost = hostRef.current;
+      if (isQuickSession(session)) {
+        if (currentHost === null) {
+          if (session.state === 'ended') return;
+          setTabs((previous) => [
+            ...previous,
+            {
+              sessionId: session.id,
+              restored: true,
+              startedAsRejoin: true,
+              initialAwayMs: null,
+              unread: false,
+            },
+          ]);
+          setActiveId(session.id);
+          setDrawerOpen(false);
+          return;
+        }
+        navigate('/quick');
+        setDrawerOpen(false);
+        return;
+      }
+      if (currentHost === null) {
+        if (session.host_id !== null) {
+          if (hostsRef.current.some((hostItem) => hostItem.id === session.host_id)) {
+            setDrawerOpen(false);
+            navigate(`/hosts/${session.host_id}`);
+          }
+        }
+        return;
+      }
+      if (session.host_id !== null && session.host_id !== currentHost.id) {
         if (hostsRef.current.some((hostItem) => hostItem.id === session.host_id)) {
           setDrawerOpen(false);
           navigate(`/hosts/${session.host_id}`);
         }
+        return;
+      }
+      // A live session for this host with no tab (created elsewhere): open it.
+      if (session.state !== 'ended') {
+        setTabs((previous) => [
+          ...previous,
+          {
+            sessionId: session.id,
+            restored: true,
+            startedAsRejoin: true,
+            initialAwayMs: null,
+            unread: false,
+          },
+        ]);
+        setActiveId(session.id);
+        setDrawerOpen(false);
       }
     },
     [selectTab],
@@ -881,7 +961,7 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
   }, [createSession, cycleTab, moveTabStep, requestCloseTab]);
 
   const createErrorMessage = useMemo(() => {
-    if (!createError) return null;
+    if (!createError || host === null) return null;
     const code = createError.code;
     if (isKnownCreateCode(code)) {
       return {
@@ -908,10 +988,12 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
       }),
       needsServers: false,
     };
-  }, [createError, host.name, t]);
+  }, [createError, host, t]);
 
   const hasLiveSessions = hostSessions.some((session) => session.state !== 'ended');
   const showEmpty = tabs.length === 0 && !creating && listStatus !== 'loading';
+  const quick = host === null;
+  const newActionLabel = quick ? t('quick.action.new') : creating ? t('terminal.action.creating') : t('terminal.action.new');
 
   const unreadMap = useMemo(() => {
     const map: Record<string, boolean> = {};
@@ -1176,7 +1258,7 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
         <div className="term-tab-tools">
           <IconButton
             icon="plus"
-            label={t('terminal.action.new')}
+            label={quick ? t('quick.action.new') : t('terminal.action.new')}
             className="term-add"
             onClick={() => void createSession()}
             disabled={creating}
@@ -1268,28 +1350,51 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
         ) : null}
 
         {showEmpty && listStatus === 'ready' ? (
-          <ViewState
-            icon="sessions"
-            tone={hasLiveSessions ? 'default' : 'default'}
-            title={t('terminal.empty.title', { host: host.name })}
-            text={t('terminal.empty.text', { host: host.name })}
-            note={hasLiveSessions ? t('terminal.empty.endedNote') : t('terminal.empty.note')}
-            actions={
-              <>
-                <Button
-                  variant="primary"
-                  icon="plus"
-                  onClick={() => void createSession()}
-                  disabled={creating}
-                >
-                  {creating ? t('terminal.action.creating') : t('terminal.action.new')}
-                </Button>
-                <Button onClick={() => setDrawerOpen(true)}>
-                  {t('terminal.empty.openSessions')}
-                </Button>
-              </>
-            }
-          />
+          quick ? (
+            <ViewState
+              icon="plug"
+              title={t('quick.empty.title')}
+              text={t('quick.empty.text')}
+              note={hasLiveSessions ? t('terminal.empty.endedNote') : t('quick.empty.note')}
+              actions={
+                <>
+                  <Button
+                    variant="primary"
+                    icon="plug"
+                    onClick={() => void createSession()}
+                    disabled={creating}
+                  >
+                    {t('quick.action.connect')}
+                  </Button>
+                  <Button onClick={() => setDrawerOpen(true)}>
+                    {t('terminal.empty.openSessions')}
+                  </Button>
+                </>
+              }
+            />
+          ) : (
+            <ViewState
+              icon="sessions"
+              title={t('terminal.empty.title', { host: host.name })}
+              text={t('terminal.empty.text', { host: host.name })}
+              note={hasLiveSessions ? t('terminal.empty.endedNote') : t('terminal.empty.note')}
+              actions={
+                <>
+                  <Button
+                    variant="primary"
+                    icon="plus"
+                    onClick={() => void createSession()}
+                    disabled={creating}
+                  >
+                    {newActionLabel}
+                  </Button>
+                  <Button onClick={() => setDrawerOpen(true)}>
+                    {t('terminal.empty.openSessions')}
+                  </Button>
+                </>
+              }
+            />
+          )
         ) : null}
 
         {tabs.map((tab) => {
@@ -1433,6 +1538,14 @@ export function TerminalWorkspace({ host, hosts }: TerminalWorkspaceProps) {
             if (!closeEnded.busy) setCloseEnded(null);
           }}
           onConfirm={() => void confirmCloseEnded()}
+        />
+      ) : null}
+
+      {quickOpen ? (
+        <QuickConnectDialog
+          hosts={hosts}
+          onClose={() => setQuickOpen(false)}
+          onCreated={adoptQuickSession}
         />
       ) : null}
     </div>

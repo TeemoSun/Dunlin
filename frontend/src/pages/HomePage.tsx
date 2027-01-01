@@ -47,9 +47,14 @@ export function HomePage() {
           title={t('rail.empty.title')}
           text={t('rail.empty.text')}
           actions={
-            <Link to="/servers" className="button button-primary">
-              {t('rail.empty.action')}
-            </Link>
+            <>
+              <Link to="/servers" className="button button-primary">
+                {t('rail.empty.action')}
+              </Link>
+              <Link to="/quick" className="button">
+                {t('rail.quick')}
+              </Link>
+            </>
           }
         />
       )}

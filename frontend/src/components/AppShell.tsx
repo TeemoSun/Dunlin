@@ -27,7 +27,7 @@ import { LanguageToggle, ThemeToggle } from './Toggles';
 import { StatusDot, type StatusTone } from './StatusDot';
 import { MobileBottomNav } from './MobileBottomNav';
 
-export type ControlPage = 'servers' | 'keys' | 'audit' | 'settings';
+export type ControlPage = 'servers' | 'keys' | 'audit' | 'settings' | 'quick';
 export type HostView = 'terminal' | 'files' | 'monitor';
 
 interface AppShellProps {
@@ -41,15 +41,21 @@ interface AppShellProps {
   /** Mode switch links for a host workspace; controls pages omit this. */
   viewSwitch?: { hostId: number; current: HostView };
   connection?: ReactNode;
+  /**
+   * How the view fills the main area. Control pages scroll by default; the
+   * quick-connect page hosts a terminal workspace and must fill the height.
+   */
+  controlLayout?: 'scroll' | 'fill';
   children: ReactNode;
 }
 
 const CONTROL_ITEMS: Array<{
   id: ControlPage;
   href: string;
-  icon: 'server' | 'key' | 'audit';
-  labelKey: 'rail.servers' | 'rail.keys' | 'rail.audit';
+  icon: 'server' | 'key' | 'audit' | 'plug';
+  labelKey: 'rail.quick' | 'rail.servers' | 'rail.keys' | 'rail.audit';
 }> = [
+  { id: 'quick', href: '/quick', icon: 'plug', labelKey: 'rail.quick' },
   { id: 'servers', href: '/servers', icon: 'server', labelKey: 'rail.servers' },
   { id: 'keys', href: '/keys', icon: 'key', labelKey: 'rail.keys' },
   { id: 'audit', href: '/audit', icon: 'audit', labelKey: 'rail.audit' },
@@ -95,6 +101,7 @@ export function AppShell({
   statusTone,
   viewSwitch,
   connection,
+  controlLayout = 'scroll',
   children,
 }: AppShellProps) {
   const { state: authState } = useAuth();
@@ -493,7 +500,9 @@ export function AppShell({
             </div>
           </header>
 
-          <div className={cx('view', activeControl && 'control-view')}>{children}</div>
+          <div className={cx('view', activeControl && controlLayout === 'scroll' && 'control-view')}>
+            {children}
+          </div>
         </main>
       </div>
       <MobileBottomNav

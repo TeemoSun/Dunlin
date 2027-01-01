@@ -1,4 +1,16 @@
+import type { TestResultHostKey } from './types';
+
 export type ApiMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+/** Optional machine-readable details carried by some error envelopes. */
+export interface ApiErrorDetails {
+  /** Host key observed by the server (host_key_unverified / host_key_mismatch). */
+  hostKey?: TestResultHostKey;
+  /** The previously pinned host key (host_key_mismatch only). */
+  expected?: TestResultHostKey;
+  /** One-time token used to trust an observed key. */
+  pendingToken?: string;
+}
 
 /**
  * The single error type thrown by the API layer. `code` is the stable,
@@ -8,13 +20,25 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly retryAfter?: number;
+  readonly hostKey?: TestResultHostKey;
+  readonly expected?: TestResultHostKey;
+  readonly pendingToken?: string;
 
-  constructor(code: string, message: string, status: number, retryAfter?: number) {
+  constructor(
+    code: string,
+    message: string,
+    status: number,
+    retryAfter?: number,
+    details?: ApiErrorDetails,
+  ) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
     this.status = status;
     this.retryAfter = retryAfter;
+    this.hostKey = details?.hostKey;
+    this.expected = details?.expected;
+    this.pendingToken = details?.pendingToken;
   }
 }
 
@@ -36,6 +60,9 @@ interface ErrorEnvelope {
     code?: unknown;
     message?: unknown;
     retry_after?: unknown;
+    host_key?: unknown;
+    expected?: unknown;
+    pending_token?: unknown;
   };
 }
 
@@ -63,7 +90,35 @@ function isUnsafe(method: ApiMethod): boolean {
   return method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
 }
 
-function parseErrorEnvelope(payload: unknown): { code?: string; message?: string; retryAfter?: number } {
+function parseHostKey(value: unknown): TestResultHostKey | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const key = value as Record<string, unknown>;
+  if (
+    typeof key.host_key !== 'string' ||
+    typeof key.algorithm !== 'string' ||
+    typeof key.fingerprint_sha256 !== 'string' ||
+    typeof key.public_key !== 'string' ||
+    typeof key.trusted !== 'boolean'
+  ) {
+    return undefined;
+  }
+  return {
+    host_key: key.host_key,
+    algorithm: key.algorithm,
+    fingerprint_sha256: key.fingerprint_sha256,
+    public_key: key.public_key,
+    trusted: key.trusted,
+  };
+}
+
+function parseErrorEnvelope(payload: unknown): {
+  code?: string;
+  message?: string;
+  retryAfter?: number;
+  hostKey?: TestResultHostKey;
+  expected?: TestResultHostKey;
+  pendingToken?: string;
+} {
   if (!payload || typeof payload !== 'object') {
     return {};
   }
@@ -78,7 +133,14 @@ function parseErrorEnvelope(payload: unknown): { code?: string; message?: string
     typeof error.retry_after === 'number' && Number.isFinite(error.retry_after)
       ? error.retry_after
       : undefined;
-  return { code, message, retryAfter };
+  return {
+    code,
+    message,
+    retryAfter,
+    hostKey: parseHostKey(error.host_key),
+    expected: parseHostKey(error.expected),
+    pendingToken: typeof error.pending_token === 'string' ? error.pending_token : undefined,
+  };
 }
 
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
@@ -130,12 +192,14 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   }
 
   if (!response.ok) {
-    const { code, message, retryAfter } = parseErrorEnvelope(payload);
+    const { code, message, retryAfter, hostKey, expected, pendingToken } =
+      parseErrorEnvelope(payload);
     const error = new ApiError(
       code ?? 'unexpected',
       message ?? (response.statusText || 'The request did not complete.'),
       response.status,
       retryAfter,
+      { hostKey, expected, pendingToken },
     );
     if (response.status === 401 && options.unauthorized !== 'ignore') {
       unauthorizedHandler?.();
@@ -159,7 +223,8 @@ export function apiErrorFromResponse(
   payload: unknown,
   retryAfterHeader?: string | null,
 ): ApiError {
-  const { code, message, retryAfter } = parseErrorEnvelope(payload);
+  const { code, message, retryAfter, hostKey, expected, pendingToken } =
+    parseErrorEnvelope(payload);
   let headerWait: number | undefined;
   if (retryAfterHeader) {
     const parsed = Number(retryAfterHeader);
@@ -172,6 +237,7 @@ export function apiErrorFromResponse(
     message ?? (statusText || 'The request did not complete.'),
     status,
     retryAfter ?? headerWait,
+    { hostKey, expected, pendingToken },
   );
 }
 
