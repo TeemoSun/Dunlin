@@ -27,14 +27,10 @@ services:
       # DUNLIN_SETUP_TOKEN: replace-with-at-least-16-characters
       # DUNLIN_SESSION_TTL: 168h
     volumes:
-      # SQLite 数据库与 WAL/SHM 都在 /data。命名卷的实际名称固定为 dunlin-data。
-      - data:/data
-      # 若改用 bind mount，请先把宿主机目录交给容器用户（uid/gid 10001）：
-      # - ./data:/data
+      # SQLite 数据库与 WAL/SHM 都在 /data；这里用相对路径绑定挂载到本目录的 data/。
+      # 首次启动前建好目录并交给容器用户（uid/gid 10001）：
+      #   mkdir -p ./data && sudo chown -R 10001:10001 ./data
+      - ./data:/data
     # 给后端 10s 的优雅退出留出余量（默认 stop 超时也是 10s，容易刚好被 SIGKILL）。
     stop_grace_period: 20s
     # 镜像自带 HEALTHCHECK（GET /healthz），这里无需重复声明。
-
-volumes:
-  data:
-    name: dunlin-data

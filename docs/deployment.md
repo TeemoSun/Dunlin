@@ -184,7 +184,7 @@ HttpOnly 会话 Cookie，并在响应中返回 `csrf_token`；之后修改状态
 - 镜像默认 `ghcr.io/teemosun/dunlin:latest`，可用 `DUNLIN_IMAGE` 覆盖（例如本地构建的 `dunlin:local`）。
 - 只发布 `127.0.0.1:8080:8080`；容器内仍由 entrypoint 监听 `0.0.0.0:8080`。
 - `DUNLIN_ENCRYPTION_KEY` 必须由外部提供；缺少时 Compose 会报错而不是以空值启动。
-- 数据写入命名卷 `dunlin-data`（挂到 `/data`）；镜像自带健康检查。
+- 数据写入 compose 文件同目录的 `./data`（绑定挂载到容器 `/data`）；镜像自带健康检查。首次启动前需创建目录并交给容器用户（uid/gid 10001）。
 - `restart: unless-stopped`，并给出 20 秒的停止宽限期，让后端完成优雅退出（后端默认等待 10 秒）。
 
 ### 启动
@@ -212,22 +212,22 @@ docker compose up -d
 `docker compose config` 会把插值后的 `DUNLIN_ENCRYPTION_KEY` 等敏感值打印到终端，请勿把输出贴到公开
 日志或 issue 中。
 
-### 数据卷与 bind mount
+### 数据目录与权限
 
-命名卷 `dunlin-data` 由 Docker 管理，属主为容器用户 uid/gid `10001`。若要改用 bind mount：
-
-```yaml
-volumes:
-  - ./data:/data
-```
+示例 compose 使用相对路径绑定挂载 `./data:/data`，数据直接落在 compose 文件同目录的 `data/` 下
+（SQLite 文件 `dunlin.db` 及可能的 `-wal`/`-shm`）。首次启动前：
 
 ```bash
 mkdir -p ./data
 sudo chown -R 10001:10001 ./data
+sudo chmod 700 ./data
 ```
 
-容器以 uid `10001` 运行；宿主机目录属主不匹配时会因无法写 SQLite 文件而启动失败。rootless Docker 或
+容器以 uid/gid `10001` 运行；宿主机目录属主不匹配时会因无法写 SQLite 文件而启动失败。rootless Docker 或
 启用用户命名空间时，需要按映射后的 uid 调整。
+
+也可以改用 Docker 命名卷（`-v dunlin-data:/data`）；命名卷与绑定挂载二选一，已用其中一种的部署切换前
+要先迁移数据，否则会以空库启动。
 
 ## 5. 反向代理与对外访问
 
@@ -325,39 +325,44 @@ WebSocket 的同源校验可能失败。
 
 ## 7. 备份与恢复
 
-数据在 `/data`（命名卷 `dunlin-data`，SQLite 文件 `dunlin.db` 及可能的 `-wal`/`-shm`）。
+数据在 compose 同目录的 `data/`（绑定挂载到容器 `/data`，SQLite 文件 `dunlin.db` 及可能的
+`-wal`/`-shm`）。使用命名卷的部署则位于卷 `dunlin-data`。
 **数据库快照与 `DUNLIN_ENCRYPTION_KEY` 必须分开备份**；两者缺一不可恢复已加密的数据。
 
-### 备份数据卷
+### 备份数据目录
 
 先停容器以获得一致性快照（镜像内没有 `sqlite3`，不做在线备份）。以下命令把归档写到宿主机当前目录的
-`backups/`，文件由宿主机用户所有：
+`backups/`：
 
 ```bash
 mkdir -p backups
 docker compose stop dunlin
-docker run --rm --user 10001:10001 \
-  -v dunlin-data:/data:ro \
+docker run --rm \
+  -v "$PWD/data":/data:ro \
   alpine:3.25 \
   tar czf - -C /data . > "backups/dunlin-data-$(date +%F-%H%M%S).tgz"
 docker compose start dunlin
 ```
 
+（命名卷部署把 `"$PWD/data"` 换成 `dunlin-data`，并保留 `--user 10001:10001`。）
+
 确认归档内容后再轮换旧备份。主密钥单独存放在密码管理器/密钥管理系统里；不要把密钥放进 `backups/`。
 
 ### 恢复
 
-确认目标卷、归档和密钥都正确后再执行（会清空 `/data` 现有内容）：
+确认目标目录、归档和密钥都正确后再执行（会清空 `data/` 现有内容）：
 
 ```bash
 docker compose stop dunlin
 docker run --rm \
-  -v dunlin-data:/data \
+  -v "$PWD/data":/data \
   -v "$PWD/backups":/backup:ro \
   alpine:3.25 \
   sh -c 'rm -rf /data/* && tar xzf /backup/<archive>.tgz -C /data && chown -R 10001:10001 /data'
 docker compose start dunlin
 ```
+
+恢复后确认 `data/` 的属主为 `10001:10001`；命名卷部署把 `"$PWD/data"` 换成 `dunlin-data`。
 
 启动时必须使用与备份时相同的 `DUNLIN_ENCRYPTION_KEY`。密钥丢失时：主机凭据无法解密，需要重新录入
 （连接测试会报告 `credential_unreadable`）；TOTP 可用恢复码登录后重新绑定。当前版本没有密钥轮换或
