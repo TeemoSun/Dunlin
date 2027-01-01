@@ -141,7 +141,7 @@ Flows:
 
 `src/router/router.ts` is a small history-based router (pushState/popstate,
 `useSyncExternalStore`) with no dependency. `matchRoute` handles `/login`,
-`/setup`, `/totp`, `/`, `/servers`, `/keys`, `/audit`, `/settings`,
+`/setup`, `/totp`, `/`, `/servers`, `/keys`, `/audit`, `/settings`, `/quick`,
 `/hosts/:hostId` and `/hosts/:hostId/(terminal|files|monitor)`; anything else is
 the friendly 404 page. All routes work when the server returns `index.html` for
 any path (SPA fallback), including hard refreshes and deep links.
@@ -166,7 +166,8 @@ The remembered post-login target is kept in memory only and consumed once
   topbar, and the `< 980px` drawer. The rail shows the brand, grouped hosts from
   the real `GET /api/v1/hosts` and `GET /api/v1/host-groups` (name, user@address,
   status dot, latency when a probe exists), the Servers / API keys / Audit log
-  entries, and the account block with the settings gear.
+  entries (plus **Quick connect** for one-off sessions), and the account block
+  with the settings gear.
 - The topbar shows the host title, `user@address · auth type`, the Terminal /
   Files / Monitor view links (control pages hide them and show “Back to
   hosts”), the latency/status indicator when a probe exists, language, and theme
@@ -191,6 +192,7 @@ The remembered post-login target is kept in memory only and consumed once
 | `/keys` | Implemented: list, create with one-time secret dialog, edit name/permissions, revoke; revoked keys stay listed read-only |
 | `/audit` | Implemented: real list, action/outcome filters, cursor pagination, expandable detail, empty/error states |
 | `/settings` | Implemented: password change, TOTP enrollment (QR + setup key + one-time recovery codes) and disable, active sessions, account facts, theme and language, sign-out |
+| `/quick` | Implemented: quick-connect workspace (A15) — one-off SSH sessions with no saved host; connection form, host-key trust/retry, mismatch recovery, session tabs and Sessions drawer |
 | `/` | Opens the first host workspace or the empty-host state |
 | unknown paths | Friendly 404 page |
 
@@ -515,6 +517,46 @@ Consequences for the lead / embed phase:
   xterm is mirrored into a constructable stylesheet; CSP stays `'self'`.
 - Document the shortcut table (the set listed above) in the Terminal section;
   currently it is only in the app's help panel and this README.
+
+## Quick connect (`/quick`, A15)
+
+`/quick` is the terminal workspace for sessions that do not belong to a saved
+host. It reuses `TerminalWorkspace` with `host={null}`; `/quick` is a rail
+entry (the plug icon; also in the mobile bottom bar when no host is open) and
+a button on the no-host empty state.
+
+- The connection form (`src/terminal/QuickConnectDialog.tsx`) collects host,
+  port, username, password or private key + passphrase, an optional tab name,
+  a saved jump host and a SOCKS5/HTTP proxy. It validates the same obvious
+  rules as the Servers form; the backend remains authoritative. A jump host and
+  a proxy are mutually exclusive and clear each other in the form.
+- **Credentials are memory-only**: they are sent once to
+  `POST /api/v1/terminal/sessions/quick` and never written to storage; the
+  dialog drops every value on close. On success the created session
+  (`host_id: null`, `quick: true`) becomes a tab and connects over the same
+  WebSocket protocol as saved-host sessions.
+- **Host key**: a 409 `host_key_unverified` opens the shared `HostKeyDialog`
+  on top of the form. After **Trust key and connect** the same request is
+  retried with the still-present input, so a multi-hop jump chain is confirmed
+  hop by hop. A `host_key_mismatch` opens the mismatch view with no trust
+  action; the dialog lists `GET /known-hosts` to find the pinned record and
+  offers **Forget host key** (DELETE), after which the user connects again and
+  confirms the new key. If the record cannot be found, the existing Servers
+  recovery path applies.
+- **Workspace**: the tab bar, xterm pane, close dialog, shortcuts, Sessions
+  drawer and reconnect/rejoin banners are the same components as Phase 2A.
+  Sessions created later elsewhere can be opened from the drawer; selecting a
+  saved-host session from the quick workspace navigates to that host. Reloading
+  `/quick` restores the live quick sessions only (not saved-host sessions).
+- **Errors**: result codes are mapped to `/quick`-specific copy
+  (`quick.error.*`) with retry kept in the dialog; there is no fake trust
+  action. The form notes that nothing is stored, and the empty state explains
+  that a service restart ends quick sessions.
+
+Limits: no separate connection-test button for unsaved targets (`POST
+/ssh/test` has no UI); quick sessions have no `env` (API rule) and are not
+available through the Agent API (API rule); there is no per-quick-session
+credential editing.
 
 ### How to exercise it
 
@@ -1030,13 +1072,15 @@ four management pages above (Servers, API keys, Audit log, Settings security),
 and the Files (SFTP) view above, with tests and this README.
 with real host list, three-way theme, bilingual copy, responsive shell, and the
 four management pages above (Servers, API keys, Audit log, Settings security)
-plus the API-backed Monitor view, with tests and this README.
+plus the API-backed Monitor view and the `/quick` quick-connect workspace, with
+tests and this README.
 
 Known limitations / not implemented in this phase:
 
-- **Quick connect** (connection test without saving, `POST /ssh/test`) has no
-  UI; the Servers form creates/edits saved hosts only. The API supports it for
-  connection testing but not for terminal sessions.
+- **Quick connect test without saving** (`POST /ssh/test`) still has no UI of
+  its own; `/quick` opens terminal sessions via `POST /terminal/sessions/quick`
+  and shares the same host-key trust flow, but there is no separate
+  connection-test button for unsaved targets.
 - **Server list drag-to-reorder** is not implemented; ordering uses the API's
   `sort_order` (editable per host and per group in the forms). The list itself
   is not draggable.
@@ -1330,15 +1374,16 @@ stylesheets stay untouched.
 
 ### Mobile bottom tab bar (I6)
 
-- Below 720px a fixed bottom bar (`Main navigation`) contains **Servers**
+- Below 720px a fixed bottom bar (`Main navigation`) contains **Quick connect**
+  (when no host is open), **Servers**
   (with a host count), **Terminal / Files / Monitor** (only when a host is
   open), and **API keys**. The current target has `aria-current="page"` and
   an accent tint. The topbar's segmented view switch is hidden at the same
   breakpoint, so the two never compete. The bar respects
   `env(safe-area-inset-bottom)`; the main area gets bottom padding so the
   last row and the terminal key bar are not covered. The key bar stays
-  inside the terminal frame above it. Control pages without a host show just
-  Servers and API keys. No session badge/notification was added (I10 is out
+  inside the terminal frame above it. Control pages without a host show
+  Quick connect, Servers and API keys. No session badge/notification was added (I10 is out
   of scope).
 - Keyboard: links are ordinary anchors in DOM order; focus rings use the
   shared accent outline. Desktop layouts are untouched (the bar is

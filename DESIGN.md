@@ -290,8 +290,9 @@ Dunlin 的界面是一间安静的海岸观测站：深色的主机侧栏像夜�
 ## Layout
 
 - **App shell**：`display: grid`，左栏固定 `272px`，右侧 `minmax(0, 1fr)`；高度 `100dvh`，最小 `620px`，整页 `overflow: hidden`。主区域 `padding: 22px 28px 24px`，纵向 flex，顶部 topbar 后跟随视图区。
-- **主机侧栏**：常驻显示分组后的主机列表（分组标题 + 主机项 + 延迟），底部是控制入口（Servers / API keys / Audit log）与账号区（头像、用户名、角色、设置齿轮）。侧栏自身可滚动，账号区固定。
+- **主机侧栏**：常驻显示分组后的主机列表（分组标题 + 主机项 + 延迟），底部是控制入口（Quick connect / Servers / API keys / Audit log）与账号区（头像、用户名、角色、设置齿轮）。侧栏自身可滚动，账号区固定。
 - **Topbar**：左侧返回按钮（仅控制页）、状态点、主机名与 `user@host · ed25519` 元信息；右侧视图切换（Terminal / Files / Monitor 分段控件）、连接延迟、主题切换。控制页（`?page=...`）隐藏视图切换与连接延迟，显示 `Back to atlas`。
+- **快速连接（/quick，A15）**：与控制页相同的顶栏（隐藏视图切换），下方是终端工作台：空状态是唯一入口时提供 Connect，工具栏的“新建连接”打开一次性连接对话框（host/port/用户名/认证/凭据/可选标签/跳板机/代理）。表单只存在于内存中，关闭即丢弃；首次主机密钥确认与 mismatch 复用 HostKeyDialog 叠层，mismatch 可在此 Forget host key 后再连接。快速会话与已保存主机会话共用标签栏、xterm 面板、Sessions 抽屉与接回提示条。
 - **终端工作台**：顶端一行会话标签 + 新建按钮；下方 `.terminal-frame` 是带 12px 圆角与 1px 边框的墨色容器，内含接回提示条与终端输出，占满剩余高度；移动端在底部追加 Esc/Ctrl/Tab/方向键的按键条。
 - **内容页**：`view-toolbar`（标题 + 计数或筛选）在上，其下是两栏或单栏面板：Servers 为表格 + 右侧编辑表单（或上下堆叠），API keys 同样为列表 + 表单，Audit log 为筛选工具条 + 事件表 + 详情，Settings 为两列面板。
 - **Monitor**：`monitor-layout` 纵向排列：信号图面板（三条等宽行，共用底部时间轴，右侧为当前读数）— 底部 `monitor-bottom` 两栏（Top processes / Now 事实表）。
@@ -344,7 +345,7 @@ Dunlin 的界面是一间安静的海岸观测站：深色的主机侧栏像夜�
 - **Panel head:** 标题在左（Panel Title），元信息或计数在右（Mono 11px `--text-3`），基线对齐，间距 10px。
 
 ### Navigation
-- **Rail:** 侧栏底 `--rail`（两种主题不变），深度 272px；主机项 8px 10px 内边距、9px 圆角，网格为"状态点 / 名称+地址 / 延迟"三列；当前项用 `--rail-active` 底 + 1px 浅描边。分组标题 11px `--rail-muted`。控制入口（Servers / API keys / Audit log）是与主机列表分隔的次级导航，激活时用同一强调底。
+- **Rail:** 侧栏底 `--rail`（两种主题不变），深度 272px；主机项 8px 10px 内边距、9px 圆角，网格为"状态点 / 名称+地址 / 延迟"三列；当前项用 `--rail-active` 底 + 1px 浅描边。分组标题 11px `--rail-muted`。控制入口（Quick connect / Servers / API keys / Audit log）是与主机列表分隔的次级导航，激活时用同一强调底；Quick connect 使用自绘插头图标（与图标集同一 1.7px 描边）。
 - **Mode switch:** 分段控件（9px 外框、28px 高按钮、7px 内圆角），当前项用面板底 + 内描边；用于 Terminal / Files / Monitor 的主视图切换。
 - **Tabs（会话标签）:** 13px 500，非活动 `--text-3`，hover `--text-2`，活动 `--text` + 2px 下边框 `--accent`；关闭图标仅在活动或 hover/focus 时显现（透明度 0→0.65/1）。
 - **Mobile:** 980px 以下侧栏变抽屉，带 60% 墨色遮罩与 `prefers-reduced-motion` 兼容；顶部菜单按钮展开并管理焦点。
@@ -421,7 +422,7 @@ Dunlin 的界面是一间安静的海岸观测站：深色的主机侧栏像夜�
 ### 收尾阶段（C3 / C27 / I5 / I6 / I23）实现补充
 - **侧栏折叠与宽度**：≥981px 时顶栏提供 rail-toggle 折叠/展开侧栏（`dunlin.rail` 持久化）；侧栏右缘为 `role="separator"` 拖拽把手（220–420px、默认 272px、双击复位、←/→/Home/End/Enter 键盘可调，`dunlin.railWidth` 持久化）。宽度通过 CSSOM 变量 `--rail-width` 下发（不使用内联静态样式，不改 CSP）。<980px 的抽屉行为与焦点管理保持不变；折叠只用顶栏按钮恢复（不做图标 rail）。
 - **标签分组与拖拽**：标签栏在分组时显示轻量的组标题（可折叠、可重命名、可删除；组为客户端视图状态，**不持久化**），标签可拖拽到组内/组间，落点为 `--accent` 的 2px 细线（class 表达，不注入内联样式）；Alt+Shift+←/→ 可作为键盘重排队；标签重命名支持双击/F2/右键菜单（`PUT /terminal/sessions/{id}`），重命名后清除该标签的远程 OSC 标题覆盖；右键菜单为自定义 `role="menu"`（ContextMenu/Shift+F10 打开，方向键/Home/End 导航，Escape/外点/滚动关闭，焦点回原处）。排序与分组同样不持久化，刷新回到服务端顺序。
-- **移动端底部标签栏（<720px）**：显示 Terminal / Files / Monitor（有主机时）与 Servers、API keys；`aria-current` 标记当前页；底部使用 `env(safe-area-inset-bottom)`；此时隐藏顶栏的分段切换；不与终端按键条重叠（按键条在终端框内、底部栏之下）。安全区适配包含顶栏 `viewport-fit=cover` + 顶/底安全区 padding。
+- **移动端底部标签栏（<720px）**：显示 Terminal / Files / Monitor（有主机时）与 Servers、API keys；没有打开主机时增加 Quick connect；`aria-current` 标记当前页；底部使用 `env(safe-area-inset-bottom)`；此时隐藏顶栏的分段切换；不与终端按键条重叠（按键条在终端框内、底部栏之下）。安全区适配包含顶栏 `viewport-fit=cover` + 顶/底安全区 padding。
 - **触摸手势（终端区）**：双指缩放调整终端字号 9–20px（`pointerType` 过滤，鼠标不触发），显示短暂字号提示，不持久化；长按 500ms 选中词（xterm 公开 buffer API + `term.select`），弹出小操作条（Copy / Select all / Paste / Cancel），≥721px 设备不渲染；终端区 `touch-action: pan-y` 保持原生单指滚动、禁止浏览器双指缩放页面。
 - **加载骨架**：共享 `Skeleton`（`role="status"` + `aria-busy`，bars aria-hidden，加载文案作为可访问名）用于 Servers / API keys / Audit / 终端首载 / Files 首载 / Monitor 首载以及主区域；条块用 `--panel-2`，仅 160ms label 淡入，`prefers-reduced-motion` 下关闭；不引入布局跳动；未对 Settings 会话/账号与侧栏主机列表加骨架。
 - **样式归属**：本阶段新增 `src/styles/polish.css`（`polish-`/`rail-`/`skeleton-`/`mobile-` 等前缀）；其中对 `.term-tab-list { gap: 0 }` 与 `.term-tab-section` 的覆盖用于让分组标题作为标签行内元素，只在有分组时生效；不修改 components.css 既有规则。
