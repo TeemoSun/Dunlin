@@ -11,7 +11,7 @@
 
 ---
 
-> **项目状态**：需求规划已完成，已进入实现阶段。后端已完成认证、主机与 SSH 连接层，终端会话与 WebSocket 进行中；前端已有 Tideline 风格的静态 HTML Demo、设计系统文档 [`DESIGN.md`](./DESIGN.md)，以及正式 React 应用骨架（已嵌入 Go 单二进制，页面逐步实现中）。范围决策见 [`docs/feature-decisions.md`](./docs/feature-decisions.md)。
+> **项目状态**：v1 功能已全部实现并通过自动化测试与本地构建：后端（认证、主机与 SSH、终端、SFTP、监控、Agent API）、正式 React 前端（含 `/quick` 快速连接）与 Docker/GHCR 分发均已交付；真机长时间验收（真实 NAS 与多主机连续采集）尚未执行。范围决策见 [`docs/feature-decisions.md`](./docs/feature-decisions.md)，v1 实现进度见下表与 [`docs/delivery-plan.md`](./docs/delivery-plan.md)。
 
 Dunlin 是一个面向个人 / 小型自托管场景的 Web 终端。核心理念是：**浏览器只是终端窗口，SSH 会话由服务端持有**。刷新页面、切换网络、关闭标签页或短暂断网后，重新打开仍可接回原来的会话与终端画面。
 
@@ -19,13 +19,13 @@ Dunlin 是一个面向个人 / 小型自托管场景的 Web 终端。核心理�
 
 | 部分 | 状态 |
 | --- | --- |
-| 需求规划、范围审查、交付分期 | 已完成，见 [`docs/`](./docs/) |
+| 需求规划、范围审查、交付分期 | 已完成，见 [`docs/`](./docs/)；v1 功能已实现，真机长时间验收待执行 |
 | 后端：认证、SQLite、TOTP、审计、主机 / 凭据 / SSH 连接 | 已完成，见 [`backend/`](./backend/) |
 | 后端：终端会话保活 / WebSocket | 已完成，见 [`backend/API.md`](./backend/API.md) 的 5B 节 |
 | 后端：SFTP、监控采集、Agent API / API Key | 已完成（SFTP、监控采集与保留、API Key 管理与 7 项权限、Agent API 含 SFTP / 监控读取端点） |
 | 后端：测试、E2E 与性能基准 | 已完成：空闲 RSS 约 15–18 MiB（达标），每终端会话约 12 MiB（默认 1000 行回滚），基准与复现命令见 [`backend/README.md`](./backend/README.md) 的“性能与内存” |
-| 前端：Tideline 界面 Demo 与设计系统 | 设计稿已完成，见 [`design/demo/`](./design/demo/) 与 [`DESIGN.md`](./DESIGN.md)；正式前端未开始 |
-| 前端：正式 React 实现 | 已完成：应用壳、认证流程、主题与双语、设计系统、Servers CRUD、API keys、Audit log、Settings、终端工作台（xterm.js + 会话保活/接回/多标签/搜索/移动按键/标签分组拖拽与右键菜单/双指缩放与长按选择/快捷键帮助）、快速连接 `/quick` 页面（不保存主机、一次性凭据、跳板机/代理、主机密钥确认与重试、快速会话工作区）、Files（SFTP 浏览/操作/上传下载/Range 续传/流式 zip/预览/客户端传输队列）、Monitor（真实数据：CPU / 内存 / 网络信号图、1h/24h/7d、Top 进程、Now 读数、采集状态与失败提示）、侧栏折叠与宽度调节、移动端底部标签栏、加载骨架；337 项前端测试通过 |
+| 前端：Tideline 界面 Demo 与设计系统 | 已完成：静态 HTML 视觉稿在 [`design/demo/`](./design/demo/)，设计规范在 [`DESIGN.md`](./DESIGN.md)；正式 React 实现已按此落地 |
+| 前端：正式 React 实现 | 已完成：应用壳、认证流程、主题与双语、设计系统、Servers CRUD（含颜色/图标）、API keys、Audit log、Settings、终端工作台（xterm.js + 会话保活/接回/多标签/搜索/移动按键/标签分组拖拽与右键菜单/双指缩放与长按选择/快捷键帮助）、快速连接 `/quick` 页面（不保存主机、一次性凭据、跳板机/代理、主机密钥确认与重试、快速会话工作区）、Files（SFTP 浏览/操作/上传下载/Range 续传/流式 zip/预览/客户端传输队列）、Monitor（真实数据：CPU / 内存 / 网络信号图、1h/24h/7d、Top 进程、Now 读数、采集状态与失败提示）、侧栏折叠与宽度调节、移动端底部标签栏、加载骨架；337 项前端测试通过 |
 | 前端嵌入与单二进制 | 已完成：`backend/internal/webui` 用 `go:embed` 提供 SPA 与静态资源；`make build` 或 Docker 镜像会自动构建前端并嵌入（干净 checkout 未构建时显示占位页） |
 | Docker 镜像、Compose 与 GHCR 工作流 | 已启用：GitHub Actions 在推送到 `main` 时构建并推送 `ghcr.io/teemosun/dunlin`（镜像内由 Node 阶段构建并内嵌前端） |
 
@@ -80,7 +80,7 @@ Demo 的视觉方向是 **Tideline（潮位站 / 现场记录）**。入口与�
 ## 仓库结构
 
 ```text
-backend/          Go 后端：认证、主机、SSH 连接层、终端会话（进行中）
+backend/          Go 后端：认证、主机、SSH 连接层、终端会话、SFTP、监控、Agent API
 design/demo/      Tideline 静态界面 Demo、字体与预览图
 DESIGN.md         设计系统（token、组件、规范）
 docs/             需求、决策、审查、交付分期与部署指南
@@ -103,7 +103,13 @@ go test -count=1 ./...
 go run ./cmd/dunlin
 ```
 
-后端默认监听 `127.0.0.1:8080`，全部配置通过 `DUNLIN_*` 环境变量注入，详见 [`backend/README.md`](./backend/README.md)。协作与提交约定见 [`AGENTS.md`](./AGENTS.md)。
+后端默认监听 `127.0.0.1:8080`，全部配置通过 `DUNLIN_*` 环境变量注入，详见 [`backend/README.md`](./backend/README.md)。含真实界面的二进制用 `make build`（会先构建 `frontend/` 并同步嵌入）；只跑后端时，干净 checkout 下前端路径会显示“前端未构建”占位页。前端开发与测试见 [`frontend/README.md`](./frontend/README.md)。协作与提交约定见 [`AGENTS.md`](./AGENTS.md)。
+
+## 验证现状与待办（v1）
+
+- 已完成：`go test -count=1 ./...` 全部通过；`frontend` 的 `tsc --noEmit`、337 项 Vitest 与 `npm run build` 通过；`make build` 产出含真实前端的单二进制；GHCR 镜像由 `.github/workflows/docker.yml` 在 `main` 推送后构建。
+- 尚未执行（需要真实环境）：在真实 NAS 与多台测试主机上完成 M1 出口的“5 分钟以上空闲、断网重连、刷新后接回原会话”人工验收，以及 M3 出口的“多台主机连续采集一周无异常、SQLite 体积与保留清理符合预期”的长时间运行验收。
+- 文档层面的细节写入位置：[`docs/delivery-plan.md`](./docs/delivery-plan.md)（分期出口与当前状态）、[`frontend/README.md`](./frontend/README.md)（前端各页面的限制）、[`backend/README.md`](./backend/README.md)（后端限制）。
 
 
 ## 部署

@@ -6,7 +6,7 @@
 
 - **Dunlin**：Go 后端 + React 前端的自托管 Web 终端。核心是"浏览器只是窗口，SSH 会话由服务端持有"。
 - 技术约束：单管理员、SQLite、全部配置走 `DUNLIN_*` 环境变量、单二进制并内嵌前端、Docker（仅 linux/amd64）、MIT 许可证。
-- 后端位于 `backend/`；界面 Demo 位于 `design/demo/`；需求文档位于 `docs/`。
+- 后端位于 `backend/`；正式 React 前端位于 `frontend/`；Tideline 静态界面 Demo 位于 `design/demo/`；需求与交付文档位于 `docs/`。
 
 ## 目录与写作用域
 
@@ -32,7 +32,7 @@
 - 子智能体**不运行 git commit / push / checkout / reset**；由 lead 验证测试与 diff 后提交。
 - 每个后端子智能体完成当前阶段后停下，不要自行开始下一阶段。lead 验证、提交后再分配下一阶段任务。
 - 当前后端阶段、负责人与进度以任务板及 `README.md` 的进度表为准；写作用域相同的不同阶段任务不应同时进行。
-- 后端实现者只负责 `backend/`；前端设计/实现者只负责 `design/demo/` 或后续 `frontend/`；lead 负责验收、提交与整合。
+- 后端实现者只负责 `backend/`；前端设计/实现者只负责 `design/demo/` 或 `frontend/`；lead 负责验收、提交与整合。
 - 正式前端在 `frontend/`（Vite + React + TypeScript），以 `DESIGN.md` 为准、`design/demo/` 为已确认的视觉稿；一个阶段可有一个前端子智能体，不同阶段可并行于独立 git worktree，由 lead 合并。未经用户确认，不改已定视觉方向。
 - `frontend/` 构建产物不提交：用 `make build`（或 `make frontend && make sync-web && make build`）把 `frontend/dist` 同步到 `backend/internal/webui/dist` 后嵌入 Go 二进制；Docker 在 Node 阶段构建前端。干净 checkout 未构建时后端返回“前端未构建”占位页，这是预期行为。CSP 保持 `script-src 'self'; style-src 'self'`，不要引入内联脚本/样式或 CDN。
 - 讨论状态、阻塞与验证结果写入任务说明或汇报；不要只口头完成而不留证据。
@@ -68,7 +68,7 @@
 ## 前端与设计约定
 
 - 已确认的视觉方向是 **Tideline**（潮位站 / 现场记录）：深海松石色侧栏、海图纸浅色与夜航深色主题、Archivo + JetBrains Mono、缺口圆环品牌标记与 `Session rejoined` 条带。参考 `design/demo/`。
-- 颜色、字体、间距等 token 在 `DESIGN.md`（并以 `design/demo/styles.css` 为已确认的视觉稿参考）；正式 React 实现已启动（`frontend/`），不要把 demo 的 CSS 直接整段搬成组件样式。
+- 颜色、字体、间距等 token 在 `DESIGN.md`（并以 `design/demo/styles.css` 为已确认的视觉稿参考）；正式 React 实现已完成（`frontend/`），修改 UI 时沿用其中 token 与组件，不把 demo 的 CSS 直接整段搬成组件样式。
 - 字体为自托管 WOFF2，许可证文件在 `design/demo/assets/fonts/`；不要删除 OFL 文件。不要依赖未验证的 CDN。
 - Demo 中所有数据必须标记为合成示例；不要把演示值当作真实指标或业绩。未接后端的表单/按钮需要在 README 或汇报中指明。
 - 已设计页面：终端工作台、Files（含文件详情与传输队列）、Monitor、Servers CRUD、API Keys、Audit log、Settings；认证流程（登录 / 首次初始化 / TOTP 绑定与验证 / 恢复码 / 主机指纹确认与指纹变化）、会话列表与关闭标签确认、SFTP 文件操作与传输队列、空状态与错误状态。设计规范见 `DESIGN.md`。
@@ -76,13 +76,14 @@
 - 修改 UI 后做渲染检查：桌面 1440×900 与手机 390×844 至少各看一次，检查亮/暗主题；运行
   `~/.agents/skills/impeccable/scripts/impeccable detect --json design/demo/index.html design/demo/styles.css design/demo/app.js`
   目标为 0 条可修复发现；新增/修改的状态要截图确认。
+- 修改前端后必须实际运行并报告：`cd frontend && npx tsc --noEmit`、`npx vitest run`、`npm run build`；需要验证内嵌界面时再运行 `make build` 并用临时数据目录启动二进制做真实页面检查。不要报告未运行的测试。
 - 新界面必须沿用既有组件词汇（按钮、输入框、表格、面板、`button-primary` 等）与最低可访问性基线；不要为了视觉牺牲终端显示面积或重新引入 WebGL/xterm 之外的渲染依赖。
 
 ## 范围提醒
 
 - 不做（本期）：多用户与角色、RDP/VNC/Telnet、端口转发、SSH Agent Forwarding、SSH 证书、keyboard-interactive、命令片段、分屏、在线文件编辑、主机搜索/收藏、通知中心、PWA、原生 App、插件系统、AI 助手、自动化编排、无障碍专项。
 - 不确定或需要新增范围时，先问用户；不要把候选清单里的"以后"当作已批准。
-- 监控数据默认保留 1 年（可配置），Top 进程同保留期；采集为 SSH 定时拉取，不用 agent；界面与读取 API 需要，具体设计继续完善。
+- 监控数据默认保留 1 年（可配置），Top 进程同保留期；采集为 SSH 定时拉取，不用 agent；监控界面与读取 API 已实现（见 `frontend/` 与 `backend/API.md` 5D）。
 - API Key 权限必须每个 Key 独立配置；Agent API 具备主机、会话、终端交互、一次性命令、SFTP、监控读取、审计读取能力。
 - 主机 CRUD 使用 `PUT` 整份替换；跳板机只可引用已保存主机；跳板机与出站代理互斥；跳板链最多 5 跳；删除主机不删除 known_hosts。
 
